@@ -17,17 +17,12 @@ Each supported board has a profile in [`boards/`](boards/), selected with
 
 | Profile | Board | Flash | Status LED | Data partition |
 |---|---|---|---|---|
-| `waveshare_rp2350` | Waveshare RP2350A | 2 MB / 4 MB | WS2812 on GP16, RGB order | upstream table (to 4 MB, clamped to the chip) |
-| `waveshare_rp2350_one` | Waveshare RP2350-One (RP2350A) | 4 MB | WS2812B on GPIO29, GRB order (from the schematic, unverified) | upstream table (to 4 MB) |
+| `waveshare_rp2350` | Waveshare RP2350A, e.g. RP2350-One | 2 MB / 4 MB (One: 4 MB) | WS2812 on GP16, RGB order (order unverified) | upstream table (to 4 MB, clamped to the chip) |
 | `tenstar_rp2350` | TENSTAR RP2350-USB (RP2350A) | 16 MB | WS2812 on GP22, GRB order | `boards/tenstar_rp2350.pt.json`, about 15 MB |
 
 All profiles build with `PICO_BOARD=pico2` and USB ID `20A0:4230`
-(Nitrokey HSM). On the boards tested so far the BOOT button is the standard BOOTSEL
+(Nitrokey HSM). On both boards the BOOT button is the standard BOOTSEL
 button, which the firmware reads as the presence button.
-
-The `waveshare_rp2350` profile comes from the earlier Waveshare fork, whose
-README does not name the board model. GP16 matches the RP2350-Zero, not the
-RP2350-One, which has its own profile.
 
 The TENSTAR values (GP22, GRB, 16 MB, BOOTSEL wiring) come from the RS-Key
 project's board preset and issue reports, not from a vendor schematic. Its
