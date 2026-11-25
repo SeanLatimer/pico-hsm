@@ -174,7 +174,19 @@ if(NOT ESP_PLATFORM)
         message(STATUS "Zero button timeout:\t skips the press (upstream)")
     endif()
 
-    option(REQUIRE_PRESENCE "Require a button press for private-key operations unless the host opts out" ON)
+    # The rescue applet's secure-boot command writes the upstream vendor's
+    # boot-key hash into OTP; afterwards only vendor-signed images boot.
+    # Off here: sign with your own key (SECURE_BOOT_PKEY) and provision
+    # with picotool instead. See doc/security.md.
+    option(VENDOR_SECURE_BOOT "Keep the rescue command that enables secure boot with the vendor key" OFF)
+    if(VENDOR_SECURE_BOOT)
+        message(STATUS "Vendor secure boot:\t rescue INS_SECURE enabled")
+    else()
+        message(STATUS "Vendor secure boot:\t rescue INS_SECURE compiled out")
+        target_compile_definitions(pico_hsm PRIVATE PICOKEYS_DISABLE_VENDOR_SECURE_BOOT=1)
+    endif()
+
+    option(REQUIRE_PRESENCE"Require a button press for private-key operations unless the host opts out" ON)
     if(REQUIRE_PRESENCE)
         message(STATUS "Presence for key use:\t default ON (HSM_OPT_BOOTSEL_BUTTON opts out)")
         target_compile_definitions(pico_hsm PRIVATE PICOKEYS_PRESENCE_DEFAULT_ON=1)
