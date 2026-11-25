@@ -358,6 +358,11 @@ the button.
 | sdk | `PICOKEYS_DEFAULT_UP_BTN` is a floor on the button timeout |
 | sdk | `PICOKEYS_USB_MANUFACTURER`, `PICOKEYS_PARTITION_TABLE`, `PICOKEYS_DISABLE_VENDOR_SECURE_BOOT` |
 | sdk | RP2350 boot-key slot bounded to 0–3 (upstream accepted 0–5) |
+| sdk | Random bytes are cleared from the RNG pool once handed out |
+| sdk | `PICOKEYS_RP2350_HW_SHA256=OFF` builds software SHA-256 on RP2350 |
+| sdk | Third-party dependencies pinned to commit SHAs and verified on configure |
+| sdk | Build date fixed to the commit date, local paths mapped out (`PICOKEYS_REPRODUCIBLE`) |
+| hsm, sdk | Benchmark builds (`PICOKEYS_BENCHMARK`, off by default): probes, `80 BE` APDU, `tools/bench.py` |
 
 The product string stays `Pico Key`: interface descriptors are composed as
 `<product> <interface>`, so changing it would rename the CCID interface and

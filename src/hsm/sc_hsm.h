@@ -30,6 +30,7 @@
 #include "picokeys.h"
 #include "object_policy.h"
 #include "usb.h"
+#include "bench/bench.h"
 
 #define MAX_APDU_DATA (USB_BUFFER_SIZE - 20)
 
@@ -167,6 +168,9 @@ extern int cmd_general_authenticate(void);
 extern int cmd_puk_auth(void);
 extern int cmd_pso(void);
 extern int cmd_bip_slip(void);
+#ifdef PICOKEYS_BENCHMARK
+extern int cmd_benchmark(void);
+#endif
 extern uint8_t get_key_domain(file_t *fkey);
 
 #endif

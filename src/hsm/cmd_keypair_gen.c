@@ -54,7 +54,9 @@ int cmd_keypair_gen(void) {
                 }
                 mbedtls_rsa_context rsa;
                 mbedtls_rsa_init(&rsa);
+                bench_t bench = bench_begin();
                 ret = mbedtls_rsa_gen_key(&rsa, random_fill_iterator, NULL, key_size, exponent);
+                bench_end(BENCH_RSA_KEYGEN, key_size, bench);
                 if (ret != 0) {
                     mbedtls_rsa_free(&rsa);
                     return SW_EXEC_ERROR();
@@ -97,7 +99,9 @@ int cmd_keypair_gen(void) {
                 }
                 mbedtls_ecdsa_context ecdsa;
                 mbedtls_ecdsa_init(&ecdsa);
+                bench_t bench = bench_begin();
                 ret = mbedtls_ecdsa_genkey(&ecdsa, ec_id, random_fill_iterator, NULL);
+                bench_end(BENCH_EC_KEYGEN, (uint32_t)ec_id, bench);
                 if (ret != 0) {
                     mbedtls_ecdsa_free(&ecdsa);
                     return SW_EXEC_ERROR();

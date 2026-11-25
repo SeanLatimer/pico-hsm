@@ -958,10 +958,14 @@ int load_private_key_rsa(mbedtls_rsa_context *ctx, file_t *fkey, uint16_t operat
 
     uint8_t kdata[4096 / 8];
     byte_buffer_t key = BYTE_BUFFER(kdata, sizeof(kdata));
-    if (mkek_load_key_file(fkey, &key, operation, internal_firmware) != PICOKEYS_OK || key.len == 0 || key.len > sizeof(kdata) || (key.len & 1)) {
+    bench_t bench = bench_begin();
+    int unwrap = mkek_load_key_file(fkey, &key, operation, internal_firmware);
+    bench_end(BENCH_RSA_UNWRAP, (uint32_t)key.len * 8, bench);
+    if (unwrap != PICOKEYS_OK || key.len == 0 || key.len > sizeof(kdata) || (key.len & 1)) {
         return PICOKEYS_WRONG_DATA;
     }
     uint16_t key_size = (uint16_t)key.len;
+    bench = bench_begin();
     if (mbedtls_mpi_read_binary(&ctx->P, kdata, key_size / 2) != 0) {
         mbedtls_platform_zeroize(kdata, sizeof(kdata));
         mbedtls_rsa_free(ctx);
@@ -992,6 +996,7 @@ int load_private_key_rsa(mbedtls_rsa_context *ctx, file_t *fkey, uint16_t operat
         mbedtls_rsa_free(ctx);
         return PICOKEYS_WRONG_DATA;
     }
+    bench_end(BENCH_RSA_RECONSTRUCT, (uint32_t)key_size * 8, bench);
     mbedtls_platform_zeroize(kdata, sizeof(kdata));
     return PICOKEYS_OK;
 }
@@ -1003,9 +1008,12 @@ int load_private_key_ec(mbedtls_ecp_keypair *ctx, file_t *fkey, uint16_t operati
 
     uint8_t kdata[67]; // Worst case, 521 bit + 1byte
     byte_buffer_t key = BYTE_BUFFER(kdata, sizeof(kdata));
-    if (mkek_load_key_file(fkey, &key, operation, internal_firmware) != PICOKEYS_OK || key.len < 2 || key.len > sizeof(kdata)) {
+    bench_t bench = bench_begin();
+    int unwrap = mkek_load_key_file(fkey, &key, operation, internal_firmware);
+    if (unwrap != PICOKEYS_OK || key.len < 2 || key.len > sizeof(kdata)) {
         return PICOKEYS_WRONG_DATA;
     }
+    bench_end(BENCH_EC_UNWRAP, kdata[0], bench);
     uint16_t key_size = (uint16_t)key.len;
     mbedtls_ecp_group_id gid = kdata[0];
     int r = mbedtls_ecp_read_key(gid, ctx, kdata + 1, key_size - 1);
@@ -1053,6 +1061,7 @@ int load_private_key_ecdh(mbedtls_ecp_keypair *ctx, file_t *fkey, uint16_t opera
 #define INS_READ_BINARY_ODD         0xB1
 #define INS_UPDATE_EF               0xD7
 #define INS_DELETE_FILE             0xE4
+#define INS_BENCHMARK               0xBE
 
 static const cmd_t cmds[] = {
     { INS_SELECT_FILE, cmd_select },
@@ -1082,6 +1091,9 @@ static const cmd_t cmds[] = {
     { INS_PSO, cmd_pso },
     { INS_EXTERNAL_AUTHENTICATE, cmd_external_authenticate },
     { INS_BIP_SLIP, cmd_bip_slip },
+#ifdef PICOKEYS_BENCHMARK
+    { INS_BENCHMARK, cmd_benchmark },
+#endif
     { 0x00, 0x0 }
 };
 
@@ -1095,7 +1107,9 @@ int sc_hsm_process_apdu(void) {
     hsm_object_authorization_command_set_secure_messaging(((CLA(apdu) >> 2) & 0x3) != 0);
     for (const cmd_t *cmd = cmds; cmd->ins != 0x00; cmd++) {
         if (cmd->ins == INS(apdu)) {
+            bench_t bench = bench_begin();
             int res = cmd->cmd_handler();
+            bench_end(BENCH_APDU, cmd->ins, bench);
             hsm_object_authorization_command_set_secure_messaging(false);
             if (sm_wrap() != PICOKEYS_OK) {
                 return SW_WRONG_LENGTH();
