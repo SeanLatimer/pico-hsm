@@ -1,25 +1,33 @@
-# Pico HSM — schmidtw fork (RP2350 boards)
+# Pico HSM — seanlatimer fork (RP2350 boards)
 
-> **This is a fork of [polhenarejos/pico-hsm](https://github.com/polhenarejos/pico-hsm).**
-> Branch `waveshare-pico2350/v6.6` = upstream tag `v6.6` plus board-specific
-> changes for RP2350 boards with a WS2812 status LED (Waveshare, TENSTAR).
+> **This is a fork of [polhenarejos/pico-hsm](https://github.com/polhenarejos/pico-hsm)**,
+> by way of [schmidtw/pico-hsm](https://github.com/schmidtw/pico-hsm).
+> Branch `rp2350/upstream-sync` is upstream `0457d69` (SDK `325c0a9`) plus
+> this fork's board configuration and physical-presence changes.
 > `master` mirrors upstream; build from the branch, not from `master`.
 >
-> Devices built from this tree report USB manufacturer `schmidtw/pico-hsm`.
-> Upstream's documentation follows below and still applies.
+> Devices built from this tree report USB manufacturer `seanlatimer/pico-hsm`.
+> Nothing here needs the PicoKey App. Upstream's documentation follows below
+> and still applies.
 
 ## Target hardware
 
 Each supported board has a profile in [`boards/`](boards/), selected with
 `-DHSM_BOARD=<name>`.
 
-| Profile | Board | Flash | Status LED |
-|---|---|---|---|
-| `waveshare_rp2350` | Waveshare RP2350A | 2 MB / 4 MB | WS2812 on GP16, RGB order |
-| `tenstar_rp2350` | TENSTAR RP2350A | 16 MB | WS2812 on GP22, GRB order |
+| Profile | Board | Flash | Status LED | Data partition |
+|---|---|---|---|---|
+| `waveshare_rp2350` | Waveshare RP2350A | 2 MB / 4 MB | WS2812 on GP16, RGB order | upstream table (to 4 MB, clamped to the chip) |
+| `tenstar_rp2350` | TENSTAR RP2350-USB (RP2350A) | 16 MB | WS2812 on GP22, GRB order | `boards/tenstar_rp2350.pt.json`, about 15 MB |
 
 All profiles build with `PICO_BOARD=pico2` and USB ID `20A0:4230`
-(Nitrokey HSM).
+(Nitrokey HSM). On both boards the BOOT button is the standard BOOTSEL
+button, which the firmware reads as the presence button.
+
+The TENSTAR values (GP22, GRB, 16 MB, BOOTSEL wiring) come from the RS-Key
+project's board preset and issue reports, not from a vendor schematic. Its
+crystal start-up time and flash clock are unknown; the profile uses the
+`pico2` defaults for both. Confirm a cold plug-in boots reliably.
 
 The USB ID is deliberate. `libccid` resolves readers against the **stock**
 `ifd-ccid.bundle/Contents/Info.plist` only — it ignores the bundle it was
@@ -28,49 +36,60 @@ VID/PID. Any other ID means patching `pcsc-lite-ccid` on every host.
 
 ## Prerequisites
 
-Fedora ships everything needed; no third-party ARM toolchain required.
-
-```sh
-sudo dnf install -y arm-none-eabi-gcc-cs arm-none-eabi-gcc-cs-c++ \
-                    arm-none-eabi-newlib arm-none-eabi-binutils-cs \
-                    cmake make git python3
-```
-
-The Pico SDK is a separate checkout and is **not** vendored here. Only the
-`tinyusb` and `mbedtls` submodules are needed — a full recursive clone pulls
-far more than this build uses:
+You need an Arm GNU toolchain (`arm-none-eabi-gcc`), CMake 3.13 or later,
+Ninja or Make, Git and Python 3. The Pico SDK is a separate checkout and is
+**not** vendored here. Only its `tinyusb` and `mbedtls` submodules are
+needed:
 
 ```sh
 git clone -b 2.2.0 --depth 1 https://github.com/raspberrypi/pico-sdk.git
 git -C pico-sdk submodule update --init --depth 1 lib/tinyusb lib/mbedtls
 ```
 
-Pin `2.2.0`; that is the version this branch is built and tested against.
+Pin `2.2.0`; that is the version this branch is built against. It is also
+the minimum for RP2350 A4 silicon.
 
-`cmake` also fetches `picotool` and re-checks-out `mbedtls` (pinned to
-`v3.6.6` by the SDK) from GitHub at **configure** time, so the first
-configure needs network access.
+On Fedora: `sudo dnf install -y arm-none-eabi-gcc-cs arm-none-eabi-gcc-cs-c++
+arm-none-eabi-newlib arm-none-eabi-binutils-cs cmake make git python3`.
+
+On Windows, unpack the Arm GNU Toolchain zip from developer.arm.com
+anywhere and point `PICO_TOOLCHAIN_PATH` at its `bin` folder. The build
+compiles `picotool` with a native compiler, so one must be on `PATH`
+(llvm-mingw works). It was built here with Arm GNU Toolchain 15.2.Rel1,
+CMake 4.3 and Ninja 1.13.
+
+The first configure needs network access: `cmake` fetches `picotool`, and
+the SDK fetches `mbedtls` 3.6.7, `tinycbor`, `cJSON` and `libcvc` into
+`pico-keys-sdk/third-party/`. `libcvc` is fetched from its `main` branch,
+so that dependency is not pinned to a commit.
 
 ## Build
 
 ```sh
-git clone --recursive -b waveshare-pico2350/v6.6 \
-    https://github.com/schmidtw/pico-hsm.git
+git clone --recursive -b rp2350/upstream-sync \
+    https://github.com/seanlatimer/pico-hsm.git
 cd pico-hsm
 
-# PICO_SDK_PATH must point at the pico-sdk checkout from above.
-PICO_SDK_PATH=../pico-sdk cmake -S . -B build -DHSM_BOARD=waveshare_rp2350
-
-make -C build -j$(nproc)
+PICO_SDK_PATH=../pico-sdk cmake -S . -B build-tenstar -G Ninja -DHSM_BOARD=tenstar_rp2350
+cmake --build build-tenstar
 ```
 
-`./build_pico_hsm.sh` builds every profile into `release/`; give it profile
-names to build only those.
+The image is `build-tenstar/pico_hsm.uf2`. In a shell without `VAR=value`
+prefixes (PowerShell, Nushell), set `PICO_SDK_PATH` and, on Windows,
+`PICO_TOOLCHAIN_PATH` as environment variables first, then run the two
+`cmake` commands on their own.
+
+On Windows the Arm `ranlib` sometimes fails with `unable to copy file
+'libmbedtls.a'; reason: Invalid argument`. Something briefly holds the
+file, typically antivirus. Running `cmake --build` again continues.
+
+`./build_pico_hsm.sh` builds every profile into `release/` with Make; give
+it profile names to build only those.
 
 Use a fresh build directory per board. CMake caches values from earlier
 runs, and a profile never overrides a value that is already set.
 
-### Board profiles
+### Board profiles and options
 
 A profile is a short CMake file that sets the options below with
 `board_default(NAME value)`. A `-D` on the command line overrides it, so
@@ -78,37 +97,66 @@ A profile is a short CMake file that sets the options below with
 copy an existing profile into `boards/`, or keep it outside the tree and
 pass its path: `-DHSM_BOARD=/path/to/myboard.cmake`.
 
-| Option | Purpose | Required |
+| Option | Purpose | Default |
 |---|---|---|
-| `PICO_BOARD=pico2` | RP2350 target; wrong value yields an incompatible UF2 family | yes |
-| `VIDPID=NitroHSM` | `20A0:4230` — the only ID Fedora's stock CCID driver recognises | **yes** |
-| `WS2812_PIN=16` | Selects the WS2812 driver and its GPIO. Omitted, the firmware drives GP25, which neither board wires up | for the LED |
-| `LED_ORDER=RGB` | `RGB` or `GRB` (the default). Wrong order swaps red and green | cosmetic |
-| `LED_BRIGHTNESS=2` | 0–15 | cosmetic |
-| `UP_BTN_TIMEOUT=15` | Seconds to wait for a BOOT press. Omitted, the window falls back to a host-writable PHY record | **yes, for any gate to work** |
-| `REQUIRE_PRESENCE=ON` | Default. Requires a press for private-key *use*. `OFF` reverts to upstream (press only if the host opts in) | on by default |
+| `PICO_BOARD` | Pico SDK board; `pico2` for RP2350A. A wrong value gives an incompatible UF2 family | `pico` without a profile |
+| `VIDPID` | `NitroHSM` = `20A0:4230`, the only ID stock `libccid` recognises | `None` |
+| `WS2812_PIN` | Selects the WS2812 driver and its GPIO. Without it the firmware drives GP25 | unset |
+| `LED_ORDER` | `RGB`, `RBG`, `GRB`, `GBR`, `BRG` or `BGR`. Wrong order swaps colours | `GRB` |
+| `LED_BRIGHTNESS` | 0–15 | 15 |
+| `UP_BTN_TIMEOUT` | Seconds to wait for a BOOT press (1–60). A floor: a smaller value in the host-writable PHY record is ignored | unset |
+| `FORCE_BUTTON_WAIT` | Never treat a zero timeout as a press; a zero timeout waits 30 s instead | `ON` |
+| `REQUIRE_PRESENCE` | Require a press for private-key use unless the host opts out | `ON` |
+| `VENDOR_SECURE_BOOT` | Keep the rescue command that enables secure boot with the **upstream vendor's** key | `OFF` |
+| `DEVICE_MANUFACTURER` | USB and PKCS#15 manufacturer string, at most 31 characters | `seanlatimer/pico-hsm` |
+| `PICOKEYS_PARTITION_TABLE` | RP2350 partition table JSON; the data partition bounds the filesystem | `pico-keys-sdk/config/rp2350/pt.json` |
+| `SECURE_BOOT_PKEY` | PEM key to sign the image with | unset |
 
-`PICO_FLASH_SIZE_BYTES` is **not** needed. `low_flash.c` reads the chip
-size over JEDEC at boot and puts the filesystem in the upper half, so the
-same `pico2` build uses 2, 4 or 16 MB chips fully.
+LED order, brightness, LED GPIO and the button timeout are build-time
+*defaults*. A value stored in the device's PHY record (`EF_PHY`) takes
+precedence, except that a stored button timeout below `UP_BTN_TIMEOUT`
+is raised to it.
 
 **Never pass `-DCMAKE_C_FLAGS`.** It replaces the Pico SDK toolchain's
 architecture flags and the build fails deep inside the SDK with a
-misleading spin-lock error. Use `target_compile_definitions` instead.
+misleading spin-lock error.
 
 Confirm the options reached the compiler:
 
 ```sh
-tr ' ' '\n' < build/CMakeFiles/pico_hsm.dir/flags.make \
-    | grep -E 'WS2812|LED_ORDER|LED_BRIGHTNESS'
+grep -o -E 'PICOKEYS_DEFAULT_[A-Z_]+=[^ ]+|PICO_DEFAULT_WS2812_PIN=[0-9]+' build-tenstar/build.ninja | sort -u
 ```
+
+### Flash layout
+
+On RP2350 the firmware finds its filesystem through the partition table
+embedded in the image, clamped to the flash size it reads over JEDEC at
+boot. Upstream's table:
+
+| Partition | Range | Bootloader access |
+|---|---|---|
+| 0 Firmware | 0 – 1024K | read/write |
+| 2 Binding | 1024K – 1032K | write only |
+| 1 Data | 1032K – 4096K | **read** |
+
+On a 2 MB chip the data partition is clamped to the chip. On the 16 MB
+TENSTAR it would leave 12 MB unused, so that profile uses its own table
+with data from `0x102000` to `0xFFF000`. The last sector stays outside every
+partition because picotool's RP2350-E10 workaround writes there. The
+firmware keeps the last two sectors of the data partition for itself.
+
+**Choose the table before provisioning.** The filesystem is anchored at
+the end of the data partition, so a device provisioned under one table
+sees an empty filesystem under another. Restore keys from a DKEK backup if
+that happens.
 
 ## Flash
 
-Hold **BOOTSEL** while plugging the board in, then:
+Hold **BOOT** while plugging the board in. It mounts as a drive named
+`RP2350`; copy `pico_hsm.uf2` onto it. On Linux:
 
 ```sh
-cp build/pico_hsm.uf2 /run/media/$USER/RP2350/ && sync
+cp build-tenstar/pico_hsm.uf2 /run/media/$USER/RP2350/ && sync
 ```
 
 The board reboots itself. A copy error at the end is normal — the device
@@ -125,27 +173,32 @@ opensc-tool -l            # "Nitrokey Nitrokey HSM ... "
 lsusb -d 20a0:4230 -v 2>/dev/null | grep iManufacturer
 ```
 
-It must report `schmidtw/pico-hsm`. A stock image says `Pol Henarejos`.
-This is the cheapest way to catch the classic mistake of testing changes
-against firmware you never actually flashed.
+It must report `seanlatimer/pico-hsm` (or your `DEVICE_MANUFACTURER`). A
+stock image says `Pol Henarejos`.
 
-A UF2 only rewrites the program area; the filesystem partition survives
-reflashing, so **a reflashed device still holds its previous keys and PINs.**
+A normal UF2 only rewrites the firmware partition; the data partition
+survives, so **a reflashed device still holds its previous keys and PINs.**
+That is expected from the partition table but has not been tested on
+hardware for this branch.
 
 ## Physical presence
 
 Upstream requires a button press only for a few operations, and only when
 the host has set `HSM_OPT_BOOTSEL_BUTTON` in `EF_DEVOPS`. Since INITIALIZE
 rewrites `EF_DEVOPS` from APDU tag `0x80`, any host could clear that bit
-and then wipe the device. This fork fixes both halves.
+and then wipe the device. Upstream also treats a button timeout of 0 (no
+PHY record) as "already pressed". This fork closes all three gaps.
 
 ### How you interact with it
 
 **Send the command, then press BOOT when the LED turns yellow.** Yellow
 means the device is waiting for you. Nothing happens without the press:
-after `UP_BTN_TIMEOUT` seconds the command is refused with `6982` and the
-device is unchanged. Checks run *before* anything is written, so a refusal
-never leaves half-finished state.
+after the timeout the command is refused (`6982` for HSM commands, `6985`
+for rescue commands) and the device is unchanged. Checks run *before*
+anything is written, so a refusal never leaves half-finished state.
+
+The timeout is the larger of `UP_BTN_TIMEOUT` and the PHY record's value.
+With neither set, `FORCE_BUTTON_WAIT` makes it 30 s.
 
 ### Two layers, deliberately different
 
@@ -162,11 +215,12 @@ and independent of `EF_DEVOPS`, so no host can disable them:
 | `D7` | UPDATE_EF — overwrites certificates and data objects |
 | `24` / `2C` | CHANGE_PIN / RESET_RETRY — credential changes |
 | `1F` (rescue) | REBOOT_BOOTSEL |
+| `1C` P1=1 (rescue) | PHY write — LED, VID/PID, button timeout, USB interfaces |
 
-`1F` matters more than it looks: it drops the device into the UF2
-bootloader, from which arbitrary firmware can be written over USB with no
-further authentication. Ungated, it is a remote bypass of everything else
-here.
+The rescue-applet checks are upstream's. This fork makes them real by
+defining `FORCE_BUTTON_WAIT`. `1F` matters more than it looks: it drops
+the device into the UF2 bootloader, from which arbitrary firmware can be
+written over USB with no further authentication.
 
 **Private-key use — gated by default, host can opt out.** With
 `REQUIRE_PRESENCE=ON` (the default) every signature, decryption and key
@@ -185,6 +239,9 @@ Note `EF_DEVOPS` is rewritten by every INITIALIZE, so an opt-out must be
 repeated each time the device is provisioned. Not asking for it is what
 gives you the secure state.
 
+The emulator build skips every presence check, so the automated tests do
+not exercise any of this. It needs testing on hardware.
+
 ### Consequences worth accepting on purpose
 
 - Recovery needs physical access. A device in another location cannot be
@@ -193,86 +250,89 @@ gives you the secure state.
 - Read-only operations are untouched: `sc-hsm-tool` status, `LIST_KEYS`,
   `SELECT_FILE`, `READ_BINARY` and PIN verification need no press.
 
-## Provisioning — required before first use
+## Provisioning
 
-`sc-hsm-tool --initialize` alone is **not sufficient** on a device that has
-been used before. `cmd_initialize.c` regenerates the device authentication
-key only when the old MKEK cannot be recovered:
+`sc-hsm-tool --initialize` works on a new device. On a device that has
+been used with other firmware, initialising with an unchanged PIN recovers
+the old MKEK and keeps the existing device key. Upstream now regenerates
+that key when it cannot be parsed (`cmd_initialize.c`, `recreate_dev_key`),
+which removes the `CKR_GENERAL_ERROR` / SW `6400` failure the previous
+version of this fork worked around.
 
-```c
-if (ret_mkek != PICOKEY_OK || !file_has_data(fdkey)) { ...regenerate... }
-```
-
-Initialising with an unchanged PIN recovers the old MKEK and deliberately
-preserves the existing device key. If that key was written by different
-firmware it cannot be parsed, and **every key generation afterwards fails
-with `CKR_GENERAL_ERROR` / SW `6400`**, no matter how often you reinitialise.
-
-Break MKEK recovery by initialising twice, with different PINs the first
-time — both the user PIN and the SO-PIN must differ, since recovering
-either one preserves the old key:
+If key generation still fails after initialising, break MKEK recovery by
+initialising twice, with different PINs the first time. Both the user PIN
+and the SO-PIN must differ, since recovering either one keeps the old key.
+This fallback was verified on the v6.6 base, not on this branch:
 
 ```sh
-# Pass 1 - throwaway credentials. Both must differ from your real ones:
-# load_mkek() tries the user PIN and then the SO-PIN, and recovering
-# either one preserves the old device key.
 sc-hsm-tool --initialize --so-pin 00112233445566AA --pin 999111 --dkek-shares 1
-
-# Pass 2 - your real credentials. The throwaway MKEK is now unrecoverable,
-# so the device key is regenerated again and bound to these.
 sc-hsm-tool --initialize --so-pin "$SOPIN" --pin "$USERPIN" --dkek-shares 1
 ```
 
 SO-PIN is exactly 16 hex characters; the user PIN is 6–15 characters.
-Power-cycle the board afterwards — `--initialize` rewrites the filesystem
-and the device may not respond until it is replugged.
-
-Then verify, because this is the step that silently fails:
+Power-cycle the board afterwards. Then verify:
 
 ```sh
 pkcs11-tool --login --pin "$USERPIN" --keypairgen \
     --key-type EC:secp384r1 --id 05 --label test
 ```
 
-Success means provisioning worked. `CKR_GENERAL_ERROR` means the device key
-is still the old one — check that both PINs in pass 1 really differed from
-those in pass 2. Delete the test key when done.
+Delete the test key when done.
 
-The same two passes can be driven from `pypicohsm`
-(`h.initialize(pin=..., sopin=..., dkek_shares=1, no_dev_cert=True)`),
-which is the path this procedure was verified against; `sc-hsm-tool` issues
-the same INITIALIZE APDU.
+## Configuring a device without the PicoKey App
+
+The firmware has no licence check. Everything the app configures is
+reachable another way:
+
+| Task | How |
+|---|---|
+| LED pin, order, brightness, button timeout, VID/PID | Build options above, or a PHY write through the rescue applet (`80 1C 01`, needs a press). `pypicokey-mirror` writes PHY records but cannot set LED order |
+| PIN, SO-PIN, DKEK, keys, certificates | OpenSC (`sc-hsm-tool`, `pkcs11-tool`), or `pypicohsm` |
+| Firmware update | UF2 copy or `picotool load` from BOOTSEL; rescue `80 1F 01` reboots into BOOTSEL (needs a press) |
+| Secure boot with your own key | `picotool` |
+
+`tools/pico-hsm-tool.py phy` does not work against this firmware: it sends
+`80 64 1B`, and `cmd_extras.c` has no handler for that subcommand.
 
 ## Python tooling
 
-`pypicohsm` and `pypicokey` were removed from PyPI (upstream issue #126).
-Mirrors exist under the [LibreKeys](https://github.com/librekeys) org
-(`pypicohsm`, `pypicokey-mirror`, `pycvc`). Install with
+`pypicohsm` and `pypicokey` were removed from PyPI and from upstream's
+GitHub. Mirrors exist under the [LibreKeys](https://github.com/librekeys)
+org (`pypicohsm`, `pypicokey-mirror`, `pycvc`). Install with
 `--system-site-packages` to reuse a distro `pyscard`, since building it
 needs `pcsc-lite-devel`.
 
 `PicoHSM()` defaults to PIN `648219` — always pass `PicoHSM(pin=...)`, or
 constructing it burns a user-PIN retry.
 
-Note that `pypicohsm`'s `initialize()` POSTs the device public key to
+`pypicohsm`'s `initialize()` POSTs the device public key to
 `https://www.picokeys.com/pico/pico-hsm/cvc/` to obtain a signed
-certificate chain. **That endpoint returns 404.** Pass `no_dev_cert=True`
-to skip it; the firmware writes a self-signed chain itself and validates
-no issuer, so nothing is lost. Use `pycvc` if you want a chain you control.
+certificate chain. Pass `no_dev_cert=True` to skip it; the firmware writes
+a self-signed chain itself. Use `pycvc` if you want a chain you control.
+
+## Tests
+
+The C unit tests and upstream's pytest and OpenSC suites run against the
+emulator build (`-DENABLE_EMULATION=1`) in the Docker image under
+`tests/docker/bookworm`. Upstream's CI decrypts a pre-provisioned device
+image with a secret; without it, start from a fresh emulator state as
+upstream's `tests/prepare-memory-in-docker.sh` does.
 
 ## Changes from upstream
 
-| Commit | Change |
+| Repo | Change |
 |---|---|
-| `cmake` | `WS2812_PIN`, `LED_ORDER`, `LED_BRIGHTNESS` build options |
-| `cmake` | Per-board profiles in `boards/`, selected with `HSM_BOARD` |
-| `pico-keys-sdk` | build-time LED brightness and RGB colour-order defaults |
-| `hsm` | PKCS#15 token manufacturer reports `schmidtw/pico-hsm` |
-| `pico-keys-sdk` | USB manufacturer string reports `schmidtw/pico-hsm` |
-| `hsm` | Physical presence required for destructive commands, independent of `EF_DEVOPS` |
-| `hsm` | Presence for private-key use defaults to on; `HSM_OPT_BOOTSEL_BUTTON` now opts *out* |
-| `pico-keys-sdk` | Build-time press-timeout floor, so the window is not a host-writable PHY record |
-| `pico-keys-sdk` | Rescue `REBOOT_BOOTSEL` requires a press |
+| hsm | Board profiles in `boards/`, selected with `HSM_BOARD`; TENSTAR profile with a 16 MB partition table |
+| hsm | `WS2812_PIN`, `LED_ORDER` (all six orders), `LED_BRIGHTNESS`, `UP_BTN_TIMEOUT` build options |
+| hsm | Physical presence required for destructive commands, independent of `EF_DEVOPS` |
+| hsm | Presence for private-key use defaults to on; `HSM_OPT_BOOTSEL_BUTTON` now opts *out* |
+| hsm | Presence requests carry the configured timeout; `FORCE_BUTTON_WAIT` on by default |
+| hsm | Vendor-key secure-boot command compiled out by default (`VENDOR_SECURE_BOOT`) |
+| hsm | `DEVICE_MANUFACTURER` sets the USB and PKCS#15 manufacturer |
+| sdk | Build-time fallbacks for LED order and brightness, read when `EF_PHY` has no value |
+| sdk | `PICOKEYS_DEFAULT_UP_BTN` is a floor on the button timeout |
+| sdk | `PICOKEYS_USB_MANUFACTURER`, `PICOKEYS_PARTITION_TABLE`, `PICOKEYS_DISABLE_VENDOR_SECURE_BOOT` |
+| sdk | RP2350 boot-key slot bounded to 0–3 (upstream accepted 0–5) |
 
 The product string stays `Pico Key`: interface descriptors are composed as
 `<product> <interface>`, so changing it would rename the CCID interface and

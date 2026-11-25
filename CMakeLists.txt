@@ -177,7 +177,7 @@ if(NOT ESP_PLATFORM)
     # The rescue applet's secure-boot command writes the upstream vendor's
     # boot-key hash into OTP; afterwards only vendor-signed images boot.
     # Off here: sign with your own key (SECURE_BOOT_PKEY) and provision
-    # with picotool instead. See doc/security.md.
+    # with picotool instead.
     option(VENDOR_SECURE_BOOT "Keep the rescue command that enables secure boot with the vendor key" OFF)
     if(VENDOR_SECURE_BOOT)
         message(STATUS "Vendor secure boot:\t rescue INS_SECURE enabled")
