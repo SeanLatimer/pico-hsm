@@ -239,8 +239,13 @@ Note `EF_DEVOPS` is rewritten by every INITIALIZE, so an opt-out must be
 repeated each time the device is provisioned. Not asking for it is what
 gives you the secure state.
 
-The emulator build skips every presence check, so the automated tests do
-not exercise any of this. It needs testing on hardware.
+The firmware's own use of the device key (signing the CVC that INITIALIZE
+and KEYPAIR_GEN return, secure-messaging key agreement) does not ask for a
+second press. Each of those commands asks exactly once.
+
+`tests/presence` checks this gating against the emulator, using a test-only
+stand-in for the button (see [Tests](#tests)). The real button handling on
+core 0 and the rescue-applet checks still need testing on hardware.
 
 ### Consequences worth accepting on purpose
 
@@ -312,11 +317,29 @@ a self-signed chain itself. Use `pycvc` if you want a chain you control.
 
 ## Tests
 
-The C unit tests and upstream's pytest and OpenSC suites run against the
-emulator build (`-DENABLE_EMULATION=1`) in the Docker image under
-`tests/docker/bookworm`. Upstream's CI decrypts a pre-provisioned device
-image with a secret; without it, start from a fresh emulator state as
-upstream's `tests/prepare-memory-in-docker.sh` does.
+All suites run against the emulator build (`-DENABLE_EMULATION=1`) inside
+the Docker image under `tests/docker/bookworm`. They need `pypicohsm` and
+`pypicokey` from the LibreKeys mirrors. The emulator is the firmware built
+as a Linux program: it tests command logic, not RP2350 hardware, timing or
+the button.
+
+- **C unit tests:** `ctest` in the emulator build directory.
+- **pytest suite** (`tests/pico-hsm`) and **OpenSC PKCS#11 scripts**
+  (`tests/scripts/pkcs11.sh`). Upstream's CI starts these from a
+  pre-provisioned device image encrypted with a CI secret. Without that
+  secret, provision a fresh emulated device yourself, as upstream's
+  `tests/prepare-memory-in-docker.sh` does. The mirrored `pypicohsm`
+  requests a device certificate from picokeys.com unless `initialize()` is
+  given `no_dev_cert=True`; that service no longer answers. Provisioned
+  that way, 19 tests fail identically on this branch and on unmodified
+  upstream: `test_termca`, the public-key authentication and XKEK tests,
+  and one test each in `test_011` and `test_013`. They appear to need the
+  PKI-issued device chain that upstream's CI image carries.
+- **Presence gates** (`tests/presence`): `tests/presence/run.sh` builds the
+  emulator with `-DHSM_PRESENCE_TEST_HOOK=1`, which replaces the button
+  with a scripted answer per request, and checks every gated command,
+  including that refused commands leave state unchanged. The hook is
+  refused outside emulator builds.
 
 ## Changes from upstream
 
@@ -328,6 +351,8 @@ upstream's `tests/prepare-memory-in-docker.sh` does.
 | hsm | Presence for private-key use defaults to on; `HSM_OPT_BOOTSEL_BUTTON` now opts *out* |
 | hsm | Presence requests carry the configured timeout; `FORCE_BUTTON_WAIT` on by default |
 | hsm | Vendor-key secure-boot command compiled out by default (`VENDOR_SECURE_BOOT`) |
+| hsm | The firmware's own device-key use does not ask for a second press |
+| tests | Emulator presence-gate tests (`tests/presence`, `HSM_PRESENCE_TEST_HOOK`) |
 | hsm | `DEVICE_MANUFACTURER` sets the USB and PKCS#15 manufacturer |
 | sdk | Build-time fallbacks for LED order and brightness, read when `EF_PHY` has no value |
 | sdk | `PICOKEYS_DEFAULT_UP_BTN` is a floor on the button timeout |
