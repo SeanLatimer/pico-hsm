@@ -186,7 +186,7 @@ if(NOT ESP_PLATFORM)
         target_compile_definitions(pico_hsm PRIVATE PICOKEYS_DISABLE_VENDOR_SECURE_BOOT=1)
     endif()
 
-    option(REQUIRE_PRESENCE"Require a button press for private-key operations unless the host opts out" ON)
+    option(REQUIRE_PRESENCE "Require a button press for private-key operations unless the host opts out" ON)
     if(REQUIRE_PRESENCE)
         message(STATUS "Presence for key use:\t default ON (HSM_OPT_BOOTSEL_BUTTON opts out)")
         target_compile_definitions(pico_hsm PRIVATE PICOKEYS_PRESENCE_DEFAULT_ON=1)
