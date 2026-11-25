@@ -893,8 +893,26 @@ int find_and_store_meta_key(uint8_t key_id) {
     return PICOKEYS_OK;
 }
 
+/* Presence for loading a private key. With presence on by default, the
+   firmware's own use of the device key (key 0: signing the CVCs that
+   INITIALIZE and KEYPAIR_GEN return, checking it during INITIALIZE, and
+   secure-messaging key agreement) does not ask again. Those commands are
+   either gated already or are protocol steps, and an extra unanswered
+   request would make INITIALIZE fail or silently regenerate the device
+   key. With REQUIRE_PRESENCE=OFF this is upstream's behaviour. */
+static bool key_use_refused(bool internal_firmware) {
+#ifdef PICOKEYS_PRESENCE_DEFAULT_ON
+    if (internal_firmware) {
+        return false;
+    }
+#else
+    (void)internal_firmware;
+#endif
+    return wait_button_pressed();
+}
+
 int load_private_key_rsa(mbedtls_rsa_context *ctx, file_t *fkey, uint16_t operation, bool internal_firmware) {
-    if (wait_button_pressed() == true) { // timeout
+    if (key_use_refused(internal_firmware)) { // timeout or cancelled
         return PICOKEYS_VERIFICATION_FAILED;
     }
 
@@ -939,7 +957,7 @@ int load_private_key_rsa(mbedtls_rsa_context *ctx, file_t *fkey, uint16_t operat
 }
 
 int load_private_key_ec(mbedtls_ecp_keypair *ctx, file_t *fkey, uint16_t operation, bool internal_firmware) {
-    if (wait_button_pressed() == true) { // timeout
+    if (key_use_refused(internal_firmware)) { // timeout or cancelled
         return PICOKEYS_VERIFICATION_FAILED;
     }
 
