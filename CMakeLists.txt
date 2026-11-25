@@ -17,6 +17,34 @@
 
 cmake_minimum_required(VERSION 3.13)
 
+# Board profiles. -DHSM_BOARD=<name> loads boards/<name>.cmake; a path to a
+# .cmake file outside the tree also works. A profile only fills in values
+# that are not already set, so any -D on the command line still wins. It is
+# loaded before the Pico SDK because PICO_BOARD must be known at SDK init.
+set(HSM_BOARD "" CACHE STRING "Board profile: boards/<name>.cmake or a path to one")
+
+function(board_default var value)
+    if(NOT DEFINED ${var})
+        set(${var} "${value}" PARENT_SCOPE)
+    endif()
+endfunction()
+
+if(HSM_BOARD)
+    if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/boards/${HSM_BOARD}.cmake")
+        set(HSM_BOARD_FILE "${CMAKE_CURRENT_LIST_DIR}/boards/${HSM_BOARD}.cmake")
+    elseif(EXISTS "${HSM_BOARD}" AND NOT IS_DIRECTORY "${HSM_BOARD}")
+        get_filename_component(HSM_BOARD_FILE "${HSM_BOARD}" ABSOLUTE)
+    else()
+        file(GLOB _hsm_boards RELATIVE "${CMAKE_CURRENT_LIST_DIR}/boards"
+             "${CMAKE_CURRENT_LIST_DIR}/boards/*.cmake")
+        string(REPLACE ".cmake" "" _hsm_boards "${_hsm_boards}")
+        string(REPLACE ";" ", " _hsm_boards "${_hsm_boards}")
+        message(FATAL_ERROR "Unknown HSM_BOARD '${HSM_BOARD}'. Available: ${_hsm_boards}")
+    endif()
+    message(STATUS "Board profile:\t\t ${HSM_BOARD_FILE}")
+    include("${HSM_BOARD_FILE}")
+endif()
+
 set(USB_VID 0x2E8A)
 set(USB_PID 0x10FD)
 

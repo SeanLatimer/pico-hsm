@@ -1,8 +1,8 @@
-# Pico HSM — schmidtw fork (Waveshare RP2350)
+# Pico HSM — schmidtw fork (RP2350 boards)
 
 > **This is a fork of [polhenarejos/pico-hsm](https://github.com/polhenarejos/pico-hsm).**
 > Branch `waveshare-pico2350/v6.6` = upstream tag `v6.6` plus board-specific
-> changes for a Waveshare RP2350 board with a WS2812 LED on GP16.
+> changes for RP2350 boards with a WS2812 status LED (Waveshare, TENSTAR).
 > `master` mirrors upstream; build from the branch, not from `master`.
 >
 > Devices built from this tree report USB manufacturer `schmidtw/pico-hsm`.
@@ -10,12 +10,16 @@
 
 ## Target hardware
 
-| | |
-|---|---|
-| Board | Waveshare RP2350 (`PICO_BOARD=pico2`) |
-| Flash | 2 MB and 4 MB variants both work — no build change needed |
-| Status LED | WS2812 on GP16, RGB channel order |
-| USB ID | `20A0:4230` (Nitrokey HSM) |
+Each supported board has a profile in [`boards/`](boards/), selected with
+`-DHSM_BOARD=<name>`.
+
+| Profile | Board | Flash | Status LED |
+|---|---|---|---|
+| `waveshare_rp2350` | Waveshare RP2350A | 2 MB / 4 MB | WS2812 on GP16, RGB order |
+| `tenstar_rp2350` | TENSTAR RP2350A | 16 MB | WS2812 on GP22, GRB order |
+
+All profiles build with `PICO_BOARD=pico2` and USB ID `20A0:4230`
+(Nitrokey HSM).
 
 The USB ID is deliberate. `libccid` resolves readers against the **stock**
 `ifd-ccid.bundle/Contents/Info.plist` only — it ignores the bundle it was
@@ -55,30 +59,38 @@ git clone --recursive -b waveshare-pico2350/v6.6 \
 cd pico-hsm
 
 # PICO_SDK_PATH must point at the pico-sdk checkout from above.
-PICO_SDK_PATH=../pico-sdk cmake -S . -B build \
-    -DPICO_BOARD=pico2 \
-    -DVIDPID=NitroHSM \
-    -DWS2812_PIN=16 \
-    -DLED_ORDER=RGB \
-    -DLED_BRIGHTNESS=2 \
-    -DUP_BTN_TIMEOUT=15
+PICO_SDK_PATH=../pico-sdk cmake -S . -B build -DHSM_BOARD=waveshare_rp2350
 
 make -C build -j$(nproc)
 ```
 
-| Flag | Purpose | Required |
+`./build_pico_hsm.sh` builds every profile into `release/`; give it profile
+names to build only those.
+
+Use a fresh build directory per board. CMake caches values from earlier
+runs, and a profile never overrides a value that is already set.
+
+### Board profiles
+
+A profile is a short CMake file that sets the options below with
+`board_default(NAME value)`. A `-D` on the command line overrides it, so
+`-DHSM_BOARD=tenstar_rp2350 -DLED_BRIGHTNESS=8` works. For a new board,
+copy an existing profile into `boards/`, or keep it outside the tree and
+pass its path: `-DHSM_BOARD=/path/to/myboard.cmake`.
+
+| Option | Purpose | Required |
 |---|---|---|
 | `PICO_BOARD=pico2` | RP2350 target; wrong value yields an incompatible UF2 family | yes |
 | `VIDPID=NitroHSM` | `20A0:4230` — the only ID Fedora's stock CCID driver recognises | **yes** |
-| `WS2812_PIN=16` | Selects the WS2812 driver and its GPIO. Omitted, the firmware drives GP25, which is not wired on this board | for the LED |
-| `LED_ORDER=RGB` | This board's LED is RGB-ordered; omitted, red and green appear swapped | cosmetic |
+| `WS2812_PIN=16` | Selects the WS2812 driver and its GPIO. Omitted, the firmware drives GP25, which neither board wires up | for the LED |
+| `LED_ORDER=RGB` | `RGB` or `GRB` (the default). Wrong order swaps red and green | cosmetic |
 | `LED_BRIGHTNESS=2` | 0–15 | cosmetic |
 | `UP_BTN_TIMEOUT=15` | Seconds to wait for a BOOT press. Omitted, the window falls back to a host-writable PHY record | **yes, for any gate to work** |
 | `REQUIRE_PRESENCE=ON` | Default. Requires a press for private-key *use*. `OFF` reverts to upstream (press only if the host opts in) | on by default |
 
-`PICO_FLASH_SIZE_BYTES` is **not** needed. `low_flash.c` clamps the
-filesystem to the JEDEC-detected chip size, so one build serves both the
-2 MB and 4 MB boards.
+`PICO_FLASH_SIZE_BYTES` is **not** needed. `low_flash.c` reads the chip
+size over JEDEC at boot and puts the filesystem in the upper half, so the
+same `pico2` build uses 2, 4 or 16 MB chips fully.
 
 **Never pass `-DCMAKE_C_FLAGS`.** It replaces the Pico SDK toolchain's
 architecture flags and the build fails deep inside the SDK with a
@@ -253,6 +265,7 @@ no issuer, so nothing is lost. Use `pycvc` if you want a chain you control.
 | Commit | Change |
 |---|---|
 | `cmake` | `WS2812_PIN`, `LED_ORDER`, `LED_BRIGHTNESS` build options |
+| `cmake` | Per-board profiles in `boards/`, selected with `HSM_BOARD` |
 | `pico-keys-sdk` | build-time LED brightness and RGB colour-order defaults |
 | `hsm` | PKCS#15 token manufacturer reports `schmidtw/pico-hsm` |
 | `pico-keys-sdk` | USB manufacturer string reports `schmidtw/pico-hsm` |
