@@ -282,7 +282,12 @@ uint16_t get_device_options(void) {
     return 0x0;
 }
 
+#if defined(HSM_PRESENCE_TEST_HOOK) && !defined(ENABLE_EMULATION)
+#error "HSM_PRESENCE_TEST_HOOK is for emulator test builds only"
+#endif
+
 #ifndef ENABLE_EMULATION
+#define HSM_PRESENCE_ACTIVE 1
 /* Asks core 0 for a BOOT press and blocks for the outcome. Returns true
    unless the button was pressed (timeout or cancel both refuse).
 
@@ -304,11 +309,46 @@ static bool request_button_press(bool force) {
     force_button_wait = previous_force_button_wait;
     return val != EV_BUTTON_PRESSED;
 }
+#elif defined(HSM_PRESENCE_TEST_HOOK)
+#define HSM_PRESENCE_ACTIVE 1
+#include <stdlib.h>
+/* Emulator test builds only: stands in for the BOOT button so tests can
+   drive the gating logic above through real APDUs. Inactive unless
+   PICO_HSM_PRESENCE_CTRL is set, so other emulator tests behave as before.
+
+   Each request reads one answer ("press", "timeout" or "cancel") from the
+   file named by PICO_HSM_PRESENCE_CTRL and deletes the file, so an answer
+   is used exactly once. A missing file means "timeout": nothing answered,
+   nothing allowed. Every request is appended to PICO_HSM_PRESENCE_LOG.
+   This does not exercise the core 0 button state machine. */
+static bool request_button_press(bool force) {
+    const char *ctrl = getenv("PICO_HSM_PRESENCE_CTRL");
+    if (!ctrl) {
+        return false;
+    }
+    char answer[16] = "timeout";
+    FILE *f = fopen(ctrl, "r");
+    if (f) {
+        if (fscanf(f, "%15s", answer) != 1) {
+            strcpy(answer, "timeout");
+        }
+        fclose(f);
+        remove(ctrl);
+    }
+    bool pressed = strcmp(answer, "press") == 0;
+    const char *log = getenv("PICO_HSM_PRESENCE_LOG");
+    if (log && (f = fopen(log, "a")) != NULL) {
+        fprintf(f, "ins=%02X p1=%02X force=%d timeout=%u answer=%s\n", INS(apdu), P1(apdu),
+                force ? 1 : 0, (unsigned)button_timeout_seconds(), pressed ? "press" : answer);
+        fclose(f);
+    }
+    return !pressed;
+}
 #endif
 
 /* Presence check for private- and secret-key use. Returns true to refuse. */
 bool wait_button_pressed(void) {
-#ifndef ENABLE_EMULATION
+#ifdef HSM_PRESENCE_ACTIVE
     uint16_t opts = get_device_options();
 #ifdef PICOKEYS_PRESENCE_DEFAULT_ON
     /* Inverted relative to upstream: presence is required unless the host
@@ -339,7 +379,7 @@ bool wait_button_pressed(void) {
    options, and forces a real wait even when no timeout is configured, so
    the requirement is a property of the firmware. Returns true to refuse. */
 bool wait_button_pressed_always(void) {
-#ifndef ENABLE_EMULATION
+#ifdef HSM_PRESENCE_ACTIVE
     return request_button_press(true);
 #else
     return false;
