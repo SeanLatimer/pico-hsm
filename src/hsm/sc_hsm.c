@@ -346,6 +346,10 @@ bool wait_button_pressed_always(void) {
 #endif
 }
 
+#ifndef HSM_TOKEN_MANUFACTURER
+#define HSM_TOKEN_MANUFACTURER "Pol Henarejos"
+#endif
+
 int parse_token_info(const file_t *f, int mode) {
     (void)f;
 #ifdef __FOR_CI
@@ -353,7 +357,7 @@ int parse_token_info(const file_t *f, int mode) {
 #else
     const char *label = "Pico-HSM";
 #endif
-    const char *manu = "schmidtw/pico-hsm";
+    const char *manu = HSM_TOKEN_MANUFACTURER;
     if (mode == 1) {
         uint8_t *p = res_APDU;
         *p++ = 0x30;

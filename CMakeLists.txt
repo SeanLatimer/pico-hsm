@@ -110,9 +110,40 @@ if(NOT ESP_PLATFORM)
         target_compile_definitions(pico_hsm PRIVATE PICO_DEFAULT_WS2812_PIN=${WS2812_PIN})
     endif()
 
-    if(LED_ORDER STREQUAL "RGB")
-        message(STATUS "LED colour order:\t RGB")
-        target_compile_definitions(pico_hsm PRIVATE PICOKEYS_LED_ORDER_RGB=1)
+    # Build-time default; a LED order stored in EF_PHY still takes precedence.
+    if(DEFINED LED_ORDER AND NOT "${LED_ORDER}" STREQUAL "")
+        string(TOUPPER "${LED_ORDER}" _led_order)
+        if(NOT _led_order MATCHES "^(RGB|RBG|GRB|GBR|BRG|BGR)$")
+            message(FATAL_ERROR "LED_ORDER must be one of RGB RBG GRB GBR BRG BGR (got ${LED_ORDER})")
+        endif()
+        message(STATUS "LED colour order:\t ${_led_order}")
+        target_compile_definitions(pico_hsm PRIVATE PICOKEYS_DEFAULT_LED_ORDER=PHY_LED_ORDER_${_led_order})
+    else()
+        message(STATUS "LED colour order:\t GRB (SDK default)")
+    endif()
+
+    # Shown as the USB manufacturer string and the PKCS#15 token
+    # manufacturer, so a build from this tree can be told apart from stock.
+    set(DEVICE_MANUFACTURER "seanlatimer/pico-hsm" CACHE STRING "USB and PKCS#15 manufacturer string (max 31 chars)")
+    string(LENGTH "${DEVICE_MANUFACTURER}" _manu_len)
+    if(_manu_len EQUAL 0 OR _manu_len GREATER 31 OR DEVICE_MANUFACTURER MATCHES "[\"\\]")
+        message(FATAL_ERROR "DEVICE_MANUFACTURER must be 1-31 characters without quotes or backslashes")
+    endif()
+    message(STATUS "Manufacturer:\t\t ${DEVICE_MANUFACTURER}")
+    target_compile_definitions(pico_hsm PRIVATE
+        PICOKEYS_USB_MANUFACTURER="${DEVICE_MANUFACTURER}"
+        HSM_TOKEN_MANUFACTURER="${DEVICE_MANUFACTURER}")
+
+    # Upstream treats a button timeout of 0 (no PHY record and no
+    # UP_BTN_TIMEOUT) as "already pressed". FORCE_BUTTON_WAIT turns that
+    # into a 30 s wait. It covers the rescue applet's reboot-to-BOOTSEL,
+    # secure-boot and PHY-write commands as well as the HSM's own checks.
+    option(FORCE_BUTTON_WAIT "Never treat a zero button timeout as a press" ON)
+    if(FORCE_BUTTON_WAIT)
+        message(STATUS "Zero button timeout:\t waits 30s (FORCE_BUTTON_WAIT)")
+        target_compile_definitions(pico_hsm PRIVATE FORCE_BUTTON_WAIT=1)
+    else()
+        message(STATUS "Zero button timeout:\t skips the press (upstream)")
     endif()
 
     option(REQUIRE_PRESENCE "Require a button press for private-key operations unless the host opts out" ON)
