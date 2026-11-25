@@ -18,6 +18,8 @@
 #include "crypto_utils.h"
 #include "sc_hsm.h"
 #include "kek.h"
+#include "files.h"
+#include "object_authorization.h"
 
 int cmd_reset_retry(void) {
     /* Physical presence: destructive without it. */
@@ -44,7 +46,7 @@ int cmd_reset_retry(void) {
             if ((uint16_t)apdu.nc <= so_pin_len + 1) {
                 return SW_WRONG_LENGTH();
             }
-            uint16_t r = check_pin(file_sopin, apdu.data, so_pin_len);
+            uint16_t r = check_pin(file_sopin, CONST_BYTE_ARRAY(apdu.data, so_pin_len));
             if (r != 0x9000) {
                 return r;
             }
@@ -59,27 +61,28 @@ int cmd_reset_retry(void) {
             }
             newpin_len = (uint8_t)apdu.nc;
         }
-        if (pin_reset_retries(file_pin1, true) != PICOKEY_OK) {
+        if (pin_reset_retries(file_pin1, true) != PICOKEYS_OK) {
             return SW_MEMORY_FAILURE();
         }
         uint8_t mkek[MKEK_SIZE];
         int r = load_mkek(mkek); //loads the MKEK with SO pin
-        if (r != PICOKEY_OK) {
+        if (r != PICOKEYS_OK) {
             return SW_EXEC_ERROR();
         }
-        pin_derive_session(apdu.data + (apdu.nc - newpin_len), newpin_len, session_pin);
+        hsm_object_authorization_session_invalidate();
+        pin_derive_session(CONST_BYTE_ARRAY(apdu.data + (apdu.nc - newpin_len), newpin_len), session_pin);
         has_session_pin = true;
         r = store_mkek(mkek);
         release_mkek(mkek);
-        if (r != PICOKEY_OK) {
+        if (r != PICOKEYS_OK) {
             return SW_EXEC_ERROR();
         }
         uint8_t dhash[34];
         dhash[0] = newpin_len;
         dhash[1] = 1; // Format
-        pin_derive_verifier(apdu.data + (apdu.nc - newpin_len), newpin_len, dhash + 2);
-        file_put_data(file_pin1, dhash, sizeof(dhash));
-        low_flash_available();
+        pin_derive_verifier(CONST_BYTE_ARRAY(apdu.data + (apdu.nc - newpin_len), newpin_len), dhash + 2);
+        file_put_data(file_pin1, CONST_BYTE_ARRAY(dhash, sizeof(dhash)));
+        flash_commit();
         return SW_OK();
     }
     else if (P1(apdu) == 0x1 || P1(apdu) == 0x3) {
@@ -91,7 +94,7 @@ int cmd_reset_retry(void) {
             if (apdu.nc != so_pin_len) {
                 return SW_WRONG_LENGTH();
             }
-            uint16_t r = check_pin(file_sopin, apdu.data, so_pin_len);
+            uint16_t r = check_pin(file_sopin, CONST_BYTE_ARRAY(apdu.data, so_pin_len));
             if (r != 0x9000) {
                 return r;
             }
@@ -104,7 +107,7 @@ int cmd_reset_retry(void) {
                 return SW_WRONG_LENGTH();
             }
         }
-        if (pin_reset_retries(file_pin1, true) != PICOKEY_OK) {
+        if (pin_reset_retries(file_pin1, true) != PICOKEYS_OK) {
             return SW_MEMORY_FAILURE();
         }
         return SW_OK();
