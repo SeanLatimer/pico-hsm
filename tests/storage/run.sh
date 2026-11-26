@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds this firmware and, from git, the firmware it replaces (OLD_REF, default
-# HEAD, with the SDK commit that ref records) as emulators, then runs
+# rp2350/upstream-sync, the last with the old file system, with the SDK commit
+# that ref records) as emulators, then runs
 # tests/storage. Run from the repository root inside the tests/docker/bookworm
 # image, with pypicohsm installed.
 set -eu
@@ -8,7 +9,7 @@ set -eu
 ROOT="$(pwd)"
 RUN="$(mktemp -d /tmp/storage-run.XXXXXX)"
 STATE="$RUN/.pico-hsm-emulation"
-OLD_REF="${OLD_REF:-HEAD}"
+OLD_REF="${OLD_REF:-rp2350/upstream-sync}"
 OLD_TREE="${OLD_TREE:-/tmp/storage-old-tree}"
 GIT="git -c safe.directory=*"
 
