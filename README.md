@@ -17,7 +17,7 @@ Each supported board has a profile in [`boards/`](boards/), selected with
 
 | Profile | Board | Flash | Status LED | Data partition |
 |---|---|---|---|---|
-| `waveshare_rp2350` | Waveshare RP2350A, e.g. RP2350-One | 2 MB / 4 MB (One: 4 MB) | WS2812 on GP16, RGB order (order unverified) | upstream table (to 4 MB, clamped to the chip) |
+| `waveshare_rp2350` | Waveshare RP2350A, e.g. RP2350-One | 2 MB / 4 MB (One: 4 MB) | WS2812 on GP16, RGB order (checked on an RP2350-One) | upstream table (to 4 MB, clamped to the chip) |
 | `tenstar_rp2350` | TENSTAR RP2350-USB (RP2350A) | 16 MB | WS2812 on GP22, GRB order | `boards/tenstar_rp2350.pt.json`, about 15 MB |
 
 All profiles build with `PICO_BOARD=pico2` and USB ID `20A0:4230`
@@ -178,8 +178,8 @@ stock image says `Pol Henarejos`.
 
 A normal UF2 only rewrites the firmware partition; the data partition
 survives, so **a reflashed device still holds its previous keys and PINs.**
-That is expected from the partition table but has not been tested on
-hardware for this branch.
+Checked on a Waveshare RP2350-One on 2026-11-26: after rewriting the same
+UF2, the device key, a generated key and both PIN counters were unchanged.
 
 ## Physical presence
 
@@ -244,8 +244,11 @@ and KEYPAIR_GEN return, secure-messaging key agreement) does not ask for a
 second press. Each of those commands asks exactly once.
 
 `tests/presence` checks this gating against the emulator, using a test-only
-stand-in for the button (see [Tests](#tests)). The real button handling on
-core 0 and the rescue-applet checks still need testing on hardware.
+stand-in for the button (see [Tests](#tests)). On a Waveshare RP2350-One
+(2026-11-26), INITIALIZE, KEYPAIR_GEN, the UPDATE_EF writes that follow key
+generation, and the rescue REBOOT_BOOTSEL each waited for a press and went
+ahead after one; without a press, REBOOT_BOOTSEL was refused after the 15 s
+timeout. Signing with presence required has not been tried on hardware yet.
 
 ### Consequences worth accepting on purpose
 

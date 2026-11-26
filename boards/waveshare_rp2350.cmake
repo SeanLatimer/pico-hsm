@@ -5,8 +5,9 @@
 # RP2350A, 4 MB W25Q32JV flash, 12 MHz crystal, WS2812B-0807 with DIN on
 # GPIO16, and the BOOT key wired through 1K to QSPI_SS_N (standard BOOTSEL,
 # so the firmware can read it). The schematic does not give the LED colour
-# order; RGB comes from the earlier Waveshare fork, although WS2812B parts
-# are normally GRB. If the colours are wrong, build with -DLED_ORDER=GRB.
+# order. RGB was checked on an RP2350-One (stepping A2) on 2026-11-26: the
+# "connected" state blinks green, as it should. Other Waveshare RP2350
+# boards may differ; if the colours are wrong, set -DLED_ORDER.
 #
 # Each board_default() only applies when the value is not already set, so a
 # -D on the command line overrides anything here. Flash size needs no entry:
