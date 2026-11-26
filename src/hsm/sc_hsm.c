@@ -449,7 +449,14 @@ int pin_reset_retries(const file_t *pin, bool force) {
     if (retries == 0 && force == false) { // blocked
         return PICOKEYS_ERR_BLOCKED;
     }
-    retries = file_read_uint8(max);
+    uint8_t max_retries = file_read_uint8(max);
+    /* Most successful verifications find the counter already full. Writing
+     * it anyway costs a flash commit, which erases the journal's redo sector
+     * and the counter's sector, on every login. */
+    if (retries == max_retries) {
+        return PICOKEYS_OK;
+    }
+    retries = max_retries;
     int r = file_put_data((file_t *)act, CONST_BYTE_ARRAY(&retries, sizeof(retries)));
     flash_commit();
     return r;
