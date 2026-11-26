@@ -215,11 +215,15 @@ int cmd_signature(void) {
             if (apdu.nc < key_size) { //needs padding
                 memset(apdu.data + apdu.nc, 0, key_size - apdu.nc);
             }
+            bench_t bench = bench_begin();
             r = mbedtls_rsa_private(&ctx, random_fill_iterator, NULL, apdu.data, res_APDU);
+            bench_end(BENCH_RSA_SIGN, (uint32_t)key_size * 8, bench);
         }
         else {
             uint8_t *signature = (uint8_t *) calloc(key_size, sizeof(uint8_t));
+            bench_t bench = bench_begin();
             r = mbedtls_rsa_pkcs1_sign(&ctx, random_fill_iterator, NULL, md, hash.len, hash.data, signature);
+            bench_end(BENCH_RSA_SIGN, (uint32_t)key_size * 8, bench);
             memcpy(res_APDU, signature, key_size);
             free(signature);
         }
@@ -284,7 +288,9 @@ int cmd_signature(void) {
         else
 #endif
         {
+            bench_t bench = bench_begin();
             r = mbedtls_ecdsa_write_signature(&ctx, md, apdu.data, apdu.nc, buf, MBEDTLS_ECDSA_MAX_LEN, &olen, random_fill_iterator, NULL);
+            bench_end(BENCH_ECDSA_SIGN, (uint32_t)ctx.grp.id, bench);
         }
         if (r != 0) {
             mbedtls_ecp_keypair_free(&ctx);

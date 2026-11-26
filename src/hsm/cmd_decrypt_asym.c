@@ -59,6 +59,7 @@ int cmd_decrypt_asym(void) {
         if (apdu.nc < key_size) { //needs padding
             memset(apdu.data + apdu.nc, 0, key_size - apdu.nc);
         }
+        bench_t bench = bench_begin();
         if (p2 == ALGO_RSA_DECRYPT_PKCS1 || p2 == ALGO_RSA_DECRYPT_OEP) {
             size_t olen = apdu.nc;
             r = mbedtls_rsa_pkcs1_decrypt(&ctx, random_fill_iterator, NULL, &olen, apdu.data, res_APDU, 512);
@@ -72,6 +73,7 @@ int cmd_decrypt_asym(void) {
                 res_APDU_size = key_size;
             }
         }
+        bench_end(BENCH_RSA_DECRYPT, (uint32_t)key_size * 8, bench);
         if (r != 0) {
             mbedtls_rsa_free(&ctx);
             return SW_EXEC_ERROR();
@@ -138,7 +140,9 @@ int cmd_decrypt_asym(void) {
         // The SmartCard-HSM returns the point result of the DH operation
         // with a leading '04'
         res_APDU[0] = 0x04;
+        bench_t bench = bench_begin();
         r = mbedtls_ecdh_calc_secret(&ctx, &olen, res_APDU + 1, MBEDTLS_ECP_MAX_BYTES, random_fill_iterator, NULL);
+        bench_end(BENCH_ECDH, 0, bench);
         mbedtls_ecdh_free(&ctx);
         if (r != 0) {
             return SW_EXEC_ERROR();

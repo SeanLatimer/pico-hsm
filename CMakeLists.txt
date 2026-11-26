@@ -106,6 +106,7 @@ set(SOURCES ${SOURCES}
     ${CMAKE_CURRENT_LIST_DIR}/src/hsm/cmd_general_authenticate.c
     ${CMAKE_CURRENT_LIST_DIR}/src/hsm/cmd_puk_auth.c
     ${CMAKE_CURRENT_LIST_DIR}/src/hsm/cmd_pso.c
+${CMAKE_CURRENT_LIST_DIR}/src/hsm/cmd_benchmark.c
     ${CMAKE_CURRENT_LIST_DIR}/src/hsm/cmd_bip_slip.c
     ${CMAKE_CURRENT_LIST_DIR}/src/hsm/cvc.c
     ${CMAKE_CURRENT_LIST_DIR}/src/hsm/files.c

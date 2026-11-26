@@ -1,0 +1,288 @@
+/*
+ * This file is part of the Pico HSM distribution (https://github.com/polhenarejos/pico-hsm).
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*
+ * BENCHMARK (INS 0xBE). Only in builds with -DPICOKEYS_BENCHMARK=ON.
+ *
+ *   P1=00        info: wire version, platform (device/emulator), cycle
+ *                counter present, clk_sys, probe count
+ *   P1=01 P2=n   probe records, page n
+ *   P1=02        clear the probe table
+ *   P1=03        heap and stack figures
+ *   P1=10 P2=t   run synthetic test t (see bench_test_t), then read P1=01
+ *
+ * The synthetic tests use throwaway keys and random data made here and
+ * freed before returning. Nothing stored on the device is read, and the
+ * responses carry timings and sizes only. No PIN is needed.
+ */
+
+#ifdef PICOKEYS_BENCHMARK
+
+#include "sc_hsm.h"
+#include "random.h"
+#include "mbedtls/aes.h"
+#include "mbedtls/gcm.h"
+#include "mbedtls/sha256.h"
+#include "mbedtls/sha512.h"
+#include "mbedtls/rsa.h"
+#include "mbedtls/ecdsa.h"
+#include "mbedtls/ecdh.h"
+#include "mbedtls/platform_util.h"
+#if defined(PICO_PLATFORM)
+#include "pico/rand.h"
+#endif
+
+typedef enum {
+    BENCH_TEST_SHA = 0x01,
+    BENCH_TEST_AES = 0x02,
+    BENCH_TEST_RNG = 0x03,
+    BENCH_TEST_EC = 0x04,
+    BENCH_TEST_RSA2048 = 0x05,
+    BENCH_TEST_RSA3072 = 0x06,
+    BENCH_TEST_RSA4096 = 0x07,
+} bench_test_t;
+
+#define BENCH_ITER 8
+#define BENCH_BUF 2048
+
+static uint8_t bench_buf[BENCH_BUF];
+static uint8_t bench_out[BENCH_BUF];
+
+static int test_sha(void) {
+    static const uint16_t sizes[] = { 64, 1024, 2048 };
+    uint8_t md[64];
+    random_fill_buffer(BYTE_ARRAY(bench_buf, sizeof(bench_buf)));
+    for (size_t s = 0; s < sizeof(sizes) / sizeof(sizes[0]); s++) {
+        for (int i = 0; i < BENCH_ITER; i++) {
+            bench_t t = bench_begin();
+            mbedtls_sha256(bench_buf, sizes[s], md, 0);
+            bench_end(BENCH_SHA256, sizes[s], t);
+            t = bench_begin();
+            mbedtls_sha512(bench_buf, sizes[s], md, 0);
+            bench_end(BENCH_SHA512, sizes[s], t);
+        }
+    }
+    return 0;
+}
+
+static int test_aes(void) {
+    static const uint16_t bits[] = { 128, 256 };
+    uint8_t key[32], iv[16], tag[16];
+    int r = 0;
+    random_fill_buffer(BYTE_ARRAY(bench_buf, 1024));
+    for (size_t k = 0; k < 2 && r == 0; k++) {
+        random_fill_buffer(BYTE_ARRAY(key, sizeof(key)));
+        mbedtls_aes_context aes;
+        mbedtls_aes_init(&aes);
+        for (int i = 0; i < BENCH_ITER && r == 0; i++) {
+            memset(iv, 0, sizeof(iv));
+            bench_t t = bench_begin();
+            r = mbedtls_aes_setkey_enc(&aes, key, bits[k]);
+            if (r == 0) {
+                r = mbedtls_aes_crypt_cbc(&aes, MBEDTLS_AES_ENCRYPT, 1024, iv, bench_buf, bench_out);
+            }
+            bench_end(BENCH_AES_CBC_ENC, bits[k], t);
+            memset(iv, 0, sizeof(iv));
+            t = bench_begin();
+            if (r == 0) {
+                r = mbedtls_aes_setkey_dec(&aes, key, bits[k]);
+            }
+            if (r == 0) {
+                r = mbedtls_aes_crypt_cbc(&aes, MBEDTLS_AES_DECRYPT, 1024, iv, bench_out, bench_out + 1024);
+            }
+            bench_end(BENCH_AES_CBC_DEC, bits[k], t);
+        }
+        mbedtls_aes_free(&aes);
+
+        mbedtls_gcm_context gcm;
+        mbedtls_gcm_init(&gcm);
+        r = r ? r : mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key, bits[k]);
+        for (int i = 0; i < BENCH_ITER && r == 0; i++) {
+            random_fill_buffer(BYTE_ARRAY(iv, 12));
+            bench_t t = bench_begin();
+            r = mbedtls_gcm_crypt_and_tag(&gcm, MBEDTLS_GCM_ENCRYPT, 1024, iv, 12, NULL, 0, bench_buf, bench_out, sizeof(tag), tag);
+            bench_end(BENCH_AES_GCM_ENC, bits[k], t);
+        }
+        mbedtls_gcm_free(&gcm);
+    }
+    mbedtls_platform_zeroize(key, sizeof(key));
+    return r;
+}
+
+static int test_rng(void) {
+    static const uint16_t sizes[] = { 32, 256, 1024 };
+    for (size_t s = 0; s < sizeof(sizes) / sizeof(sizes[0]); s++) {
+        for (int i = 0; i < BENCH_ITER; i++) {
+            /* random_fill_iterator records BENCH_RNG_FILL itself */
+            random_fill_buffer(BYTE_ARRAY(bench_buf, sizes[s]));
+        }
+    }
+#if defined(PICO_PLATFORM)
+    for (int i = 0; i < 64; i++) {
+        bench_t t = bench_begin();
+        volatile uint64_t v = get_rand_64();
+        (void)v;
+        bench_end(BENCH_RNG_HW64, 0, t);
+    }
+#endif
+    mbedtls_platform_zeroize(bench_buf, sizeof(bench_buf));
+    return 0;
+}
+
+static int test_ec(void) {
+    static const mbedtls_ecp_group_id curves[] = { MBEDTLS_ECP_DP_SECP256R1, MBEDTLS_ECP_DP_SECP384R1, MBEDTLS_ECP_DP_SECP521R1, MBEDTLS_ECP_DP_SECP256K1 };
+    uint8_t hash[32], sig[MBEDTLS_ECDSA_MAX_LEN], secret[MBEDTLS_ECP_MAX_BYTES];
+    int r = 0;
+    random_fill_buffer(BYTE_ARRAY(hash, sizeof(hash)));
+    for (size_t c = 0; c < sizeof(curves) / sizeof(curves[0]) && r == 0; c++) {
+        mbedtls_ecdsa_context a, b;
+        mbedtls_ecdsa_init(&a);
+        mbedtls_ecdsa_init(&b);
+        bench_t t = bench_begin();
+        r = mbedtls_ecdsa_genkey(&a, curves[c], random_fill_iterator, NULL);
+        bench_end(BENCH_EC_KEYGEN, curves[c], t);
+        if (r == 0) {
+            r = mbedtls_ecdsa_genkey(&b, curves[c], random_fill_iterator, NULL);
+        }
+        for (int i = 0; i < 4 && r == 0; i++) {
+            size_t olen = 0;
+            t = bench_begin();
+            r = mbedtls_ecdsa_write_signature(&a, MBEDTLS_MD_SHA256, hash, sizeof(hash), sig, sizeof(sig), &olen, random_fill_iterator, NULL);
+            bench_end(BENCH_ECDSA_SIGN, curves[c], t);
+            if (r == 0) {
+                t = bench_begin();
+                r = mbedtls_ecdsa_read_signature(&a, hash, sizeof(hash), sig, olen);
+                bench_end(BENCH_ECDSA_VERIFY, curves[c], t);
+            }
+            if (r == 0) {
+                mbedtls_mpi z;
+                mbedtls_mpi_init(&z);
+                t = bench_begin();
+                r = mbedtls_ecdh_compute_shared(&a.MBEDTLS_PRIVATE(grp), &z, &b.MBEDTLS_PRIVATE(Q), &a.MBEDTLS_PRIVATE(d), random_fill_iterator, NULL);
+                bench_end(BENCH_ECDH, curves[c], t);
+                if (r == 0) {
+                    r = mbedtls_mpi_write_binary(&z, secret, mbedtls_mpi_size(&z));
+                }
+                mbedtls_mpi_free(&z);
+            }
+        }
+        mbedtls_ecdsa_free(&a);
+        mbedtls_ecdsa_free(&b);
+    }
+    mbedtls_platform_zeroize(secret, sizeof(secret));
+    return r;
+}
+
+/* Key generation, then the reconstruction the HSM does on every private-key
+ * use (P and Q to a full key), then sign, decrypt and verify. */
+static int test_rsa(unsigned int bits) {
+    mbedtls_rsa_context key, rebuilt;
+    mbedtls_mpi P, Q, E;
+    uint8_t hash[32];
+    size_t len = bits / 8;
+    int r;
+
+    mbedtls_rsa_init(&key);
+    mbedtls_rsa_init(&rebuilt);
+    mbedtls_mpi_init(&P);
+    mbedtls_mpi_init(&Q);
+    mbedtls_mpi_init(&E);
+    random_fill_buffer(BYTE_ARRAY(hash, sizeof(hash)));
+
+    bench_t t = bench_begin();
+    r = mbedtls_rsa_gen_key(&key, random_fill_iterator, NULL, bits, 65537);
+    bench_end(BENCH_RSA_KEYGEN, bits, t);
+
+    for (int i = 0; i < 4 && r == 0; i++) {
+        mbedtls_rsa_free(&rebuilt);
+        mbedtls_rsa_init(&rebuilt);
+        r = mbedtls_rsa_export(&key, NULL, &P, &Q, NULL, &E);
+        t = bench_begin();
+        if (r == 0) {
+            r = mbedtls_rsa_import(&rebuilt, NULL, &P, &Q, NULL, &E);
+        }
+        if (r == 0) {
+            r = mbedtls_rsa_complete(&rebuilt);
+        }
+        if (r == 0) {
+            r = mbedtls_rsa_check_privkey(&rebuilt);
+        }
+        bench_end(BENCH_RSA_RECONSTRUCT, bits, t);
+
+        if (r == 0) {
+            t = bench_begin();
+            r = mbedtls_rsa_pkcs1_sign(&rebuilt, random_fill_iterator, NULL, MBEDTLS_MD_SHA256, sizeof(hash), hash, bench_out);
+            bench_end(BENCH_RSA_SIGN, bits, t);
+        }
+        if (r == 0) {
+            t = bench_begin();
+            r = mbedtls_rsa_pkcs1_verify(&rebuilt, MBEDTLS_MD_SHA256, sizeof(hash), hash, bench_out);
+            bench_end(BENCH_RSA_VERIFY, bits, t);
+        }
+        if (r == 0) {
+            /* Raw private operation on a value below N, as DECIPHER does. */
+            random_fill_buffer(BYTE_ARRAY(bench_buf, len));
+            bench_buf[0] = 0;
+            t = bench_begin();
+            r = mbedtls_rsa_private(&rebuilt, random_fill_iterator, NULL, bench_buf, bench_out);
+            bench_end(BENCH_RSA_DECRYPT, bits, t);
+        }
+    }
+
+    mbedtls_mpi_free(&P);
+    mbedtls_mpi_free(&Q);
+    mbedtls_mpi_free(&E);
+    mbedtls_rsa_free(&key);
+    mbedtls_rsa_free(&rebuilt);
+    mbedtls_platform_zeroize(bench_buf, sizeof(bench_buf));
+    mbedtls_platform_zeroize(bench_out, sizeof(bench_out));
+    return r;
+}
+
+int cmd_benchmark(void) {
+    uint8_t p1 = P1(apdu), p2 = P2(apdu);
+    int r = 0;
+    switch (p1) {
+        case 0x00:
+            res_APDU_size = (uint16_t)bench_write_info(res_APDU, 64);
+            return SW_OK();
+        case 0x01:
+            res_APDU_size = (uint16_t)bench_write_probes(res_APDU, 250, p2);
+            return SW_OK();
+        case 0x02:
+            bench_reset();
+            return SW_OK();
+        case 0x03:
+            res_APDU_size = (uint16_t)bench_write_memory(res_APDU, 64);
+            return SW_OK();
+        case 0x10:
+            switch (p2) {
+                case BENCH_TEST_SHA: r = test_sha(); break;
+                case BENCH_TEST_AES: r = test_aes(); break;
+                case BENCH_TEST_RNG: r = test_rng(); break;
+                case BENCH_TEST_EC: r = test_ec(); break;
+                case BENCH_TEST_RSA2048: r = test_rsa(2048); break;
+                case BENCH_TEST_RSA3072: r = test_rsa(3072); break;
+                case BENCH_TEST_RSA4096: r = test_rsa(4096); break;
+                default: return SW_INCORRECT_P1P2();
+            }
+            return r == 0 ? SW_OK() : SW_EXEC_ERROR();
+        default:
+            return SW_INCORRECT_P1P2();
+    }
+}
+
+#endif
