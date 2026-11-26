@@ -109,6 +109,12 @@ extern const uint8_t sc_hsm_aid[];
 extern int pin_reset_retries(const file_t *pin, bool);
 extern int pin_wrong_retry(const file_t *pin);
 extern int pin_tries_left(const file_t *pin);
+
+/* RSA private key encoding in key files (see rsa_key_encode in sc_hsm.c).
+   Largest: format 2 for RSA-4096, 5 + 7 * 256 bytes. */
+#define RSA_KEY_MAX_ENCODED (5 + 7 * (4096 / 16))
+extern int rsa_key_encode(mbedtls_rsa_context *rsa, uint8_t *out, size_t capacity, uint16_t *len);
+extern int rsa_key_decode(mbedtls_rsa_context *ctx, const uint8_t *data, uint16_t len);
 extern void select_file(file_t *pe);
 
 extern int add_cert_puk_store(const_byte_array_t data, bool copy);

@@ -1051,12 +1051,20 @@ uint16_t hsm_key_logical_fid(const file_t *file) {
 int store_keys(void *key_ctx, int type, uint8_t key_id) {
     int r = 0;
     uint16_t key_size = 0;
-    uint8_t key_data[4096 / 8] = { 0 }; // worst case
+    uint16_t key_bits_bytes = 0;   /* modulus or key length, for the PRKD */
+    uint8_t key_data[RSA_KEY_MAX_ENCODED] = { 0 }; // worst case
     if (type & PICOKEYS_KEY_RSA) {
         mbedtls_rsa_context *rsa = (mbedtls_rsa_context *) key_ctx;
-        key_size = (uint16_t)mbedtls_mpi_size(&rsa->P) + (uint16_t)mbedtls_mpi_size(&rsa->Q);
-        mbedtls_mpi_write_binary(&rsa->P, key_data, key_size / 2);
-        mbedtls_mpi_write_binary(&rsa->Q, key_data + key_size / 2, key_size / 2);
+        key_bits_bytes = (uint16_t)mbedtls_rsa_get_len(rsa);
+        /* Format 2 (the full key, see rsa_key_encode), so loading need not
+           rebuild it. Fall back to format 1 for an unbalanced key that does
+           not split into equal halves. */
+        if (rsa_key_encode(rsa, key_data, sizeof(key_data), &key_size) != PICOKEYS_OK) {
+            key_size = (uint16_t)mbedtls_mpi_size(&rsa->P) + (uint16_t)mbedtls_mpi_size(&rsa->Q);
+            mbedtls_mpi_write_binary(&rsa->P, key_data, key_size / 2);
+            mbedtls_mpi_write_binary(&rsa->Q, key_data + key_size / 2, key_size / 2);
+            key_bits_bytes = key_size;
+        }
     }
     else if (type & PICOKEYS_KEY_EC) {
         mbedtls_ecdsa_context *ecdsa = (mbedtls_ecdsa_context *) key_ctx;
@@ -1086,7 +1094,7 @@ int store_keys(void *key_ctx, int type, uint8_t key_id) {
     char key_id_str[4] = {0};
     sprintf(key_id_str, "%u", key_id);
     uint16_t private_key_size = key_size;
-    uint16_t public_key_size = (type & PICOKEYS_KEY_EC) ? key_size - 1 : key_size;
+    uint16_t public_key_size = (type & PICOKEYS_KEY_RSA) ? key_bits_bytes : (type & PICOKEYS_KEY_EC) ? key_size - 1 : key_size;
     uint8_t prkd_data[4096 / 8];
     byte_buffer_t prkd = BYTE_BUFFER(prkd_data, sizeof(prkd_data));
     if (asn1_build_prkd_generic(CONST_BYTE_ARRAY(NULL, 0), CONST_BYTE_ARRAY((uint8_t *)key_id_str, (uint16_t)strlen(key_id_str)), public_key_size * 8, type, &prkd) == 0) {
@@ -1213,54 +1221,108 @@ static bool key_use_refused(bool internal_firmware) {
     return wait_button_pressed();
 }
 
+/* RSA private keys inside key files.
+
+   Format 1, the original: P || Q, each half the modulus length. Loading
+   rebuilds the rest (modulus, private exponent, CRT values) and checks the
+   key on every use: about 185 ms for RSA-2048 on the RP2350.
+
+   Format 2: 0x02, E (4 bytes, big-endian), then P, Q (h bytes each), D
+   (2h), DP, DQ, QP (h each), where h is half the modulus length. Loading
+   only parses; mbedtls_rsa_complete() then just multiplies P and Q. Key
+   files are AEAD-protected, and mbedtls checks every private-key result
+   against glitches, so the per-load check is not repeated.
+
+   Format 1 is always even in length and format 2 always odd (5 + 7h, with
+   h even), so the length tells them apart; the leading byte confirms it.
+   Format 1 files keep working and are not rewritten. */
+#define RSA_KEY_FORMAT_FULL 0x02
+
+int rsa_key_encode(mbedtls_rsa_context *rsa, uint8_t *out, size_t capacity, uint16_t *len) {
+    size_t n = mbedtls_rsa_get_len(rsa), h = n / 2;
+    if (!out || !len || n == 0 || (n & 1) || 5 + 7 * h > capacity) {
+        return PICOKEYS_WRONG_DATA;
+    }
+    uint8_t *p = out;
+    *p++ = RSA_KEY_FORMAT_FULL;
+    if (mbedtls_mpi_write_binary(&rsa->E, p, 4) != 0) {
+        return PICOKEYS_WRONG_DATA;
+    }
+    p += 4;
+    const mbedtls_mpi *parts[] = { &rsa->P, &rsa->Q, &rsa->D, &rsa->DP, &rsa->DQ, &rsa->QP };
+    const size_t sizes[] = { h, h, 2 * h, h, h, h };
+    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        if (mbedtls_mpi_write_binary(parts[i], p, sizes[i]) != 0) {
+            mbedtls_platform_zeroize(out, capacity);
+            return PICOKEYS_WRONG_DATA;
+        }
+        p += sizes[i];
+    }
+    *len = (uint16_t)(p - out);
+    return PICOKEYS_OK;
+}
+
+int rsa_key_decode(mbedtls_rsa_context *ctx, const uint8_t *data, uint16_t len) {
+    if (!ctx || !data || len == 0) {
+        return PICOKEYS_WRONG_DATA;
+    }
+    if ((len & 1) && len > 5 && data[0] == RSA_KEY_FORMAT_FULL && (len - 5) % 7 == 0) {
+        size_t h = (size_t)(len - 5) / 7;
+        const uint8_t *p = data + 5;
+        mbedtls_mpi *parts[] = { &ctx->P, &ctx->Q, &ctx->D, &ctx->DP, &ctx->DQ, &ctx->QP };
+        const size_t sizes[] = { h, h, 2 * h, h, h, h };
+        if (mbedtls_mpi_read_binary(&ctx->E, data + 1, 4) != 0) {
+            return PICOKEYS_WRONG_DATA;
+        }
+        for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+            if (mbedtls_mpi_read_binary(parts[i], p, sizes[i]) != 0) {
+                return PICOKEYS_WRONG_DATA;
+            }
+            p += sizes[i];
+        }
+        /* With P, Q, D, E and the CRT values present, this only computes
+           N = P * Q and checks the context's shape. */
+        return mbedtls_rsa_complete(ctx) == 0 ? PICOKEYS_OK : PICOKEYS_WRONG_DATA;
+    }
+    if (len & 1) {
+        return PICOKEYS_WRONG_DATA;
+    }
+    /* Format 1: P || Q with E = 65537; rebuild and check. */
+    if (mbedtls_mpi_read_binary(&ctx->P, data, len / 2) != 0 ||
+        mbedtls_mpi_read_binary(&ctx->Q, data + len / 2, len / 2) != 0 ||
+        mbedtls_mpi_lset(&ctx->E, 0x10001) != 0) {
+        return PICOKEYS_WRONG_DATA;
+    }
+    if (mbedtls_rsa_import(ctx, NULL, &ctx->P, &ctx->Q, NULL, &ctx->E) != 0 ||
+        mbedtls_rsa_complete(ctx) != 0 ||
+        mbedtls_rsa_check_privkey(ctx) != 0) {
+        return PICOKEYS_WRONG_DATA;
+    }
+    return PICOKEYS_OK;
+}
+
 int load_private_key_rsa(mbedtls_rsa_context *ctx, file_t *fkey, uint16_t operation, bool internal_firmware) {
     if (key_use_refused(internal_firmware)) { // timeout or cancelled
         return PICOKEYS_VERIFICATION_FAILED;
     }
 
-    uint8_t kdata[4096 / 8];
+    uint8_t kdata[RSA_KEY_MAX_ENCODED];
     byte_buffer_t key = BYTE_BUFFER(kdata, sizeof(kdata));
     bench_t bench = bench_begin();
     int unwrap = mkek_load_key_file(fkey, &key, operation, internal_firmware);
     bench_end(BENCH_RSA_UNWRAP, (uint32_t)key.len * 8, bench);
-    if (unwrap != PICOKEYS_OK || key.len == 0 || key.len > sizeof(kdata) || (key.len & 1)) {
+    if (unwrap != PICOKEYS_OK || key.len == 0 || key.len > sizeof(kdata)) {
+        mbedtls_platform_zeroize(kdata, sizeof(kdata));
         return PICOKEYS_WRONG_DATA;
     }
-    uint16_t key_size = (uint16_t)key.len;
     bench = bench_begin();
-    if (mbedtls_mpi_read_binary(&ctx->P, kdata, key_size / 2) != 0) {
-        mbedtls_platform_zeroize(kdata, sizeof(kdata));
-        mbedtls_rsa_free(ctx);
-        return PICOKEYS_WRONG_DATA;
-    }
-    if (mbedtls_mpi_read_binary(&ctx->Q, kdata + key_size / 2, key_size / 2) != 0) {
-        mbedtls_platform_zeroize(kdata, sizeof(kdata));
-        mbedtls_rsa_free(ctx);
-        return PICOKEYS_WRONG_DATA;
-    }
-    if (mbedtls_mpi_lset(&ctx->E, 0x10001) != 0) {
-        mbedtls_platform_zeroize(kdata, sizeof(kdata));
-        mbedtls_rsa_free(ctx);
-        return PICOKEYS_EXEC_ERROR;
-    }
-    if (mbedtls_rsa_import(ctx, NULL, &ctx->P, &ctx->Q, NULL, &ctx->E) != 0) {
-        mbedtls_platform_zeroize(kdata, sizeof(kdata));
-        mbedtls_rsa_free(ctx);
-        return PICOKEYS_WRONG_DATA;
-    }
-    if (mbedtls_rsa_complete(ctx) != 0) {
-        mbedtls_platform_zeroize(kdata, sizeof(kdata));
-        mbedtls_rsa_free(ctx);
-        return PICOKEYS_WRONG_DATA;
-    }
-    if (mbedtls_rsa_check_privkey(ctx) != 0) {
-        mbedtls_platform_zeroize(kdata, sizeof(kdata));
-        mbedtls_rsa_free(ctx);
-        return PICOKEYS_WRONG_DATA;
-    }
-    bench_end(BENCH_RSA_RECONSTRUCT, (uint32_t)key_size * 8, bench);
+    int r = rsa_key_decode(ctx, kdata, (uint16_t)key.len);
+    bench_end(BENCH_RSA_RECONSTRUCT, (uint32_t)mbedtls_rsa_get_len(ctx) * 8, bench);
     mbedtls_platform_zeroize(kdata, sizeof(kdata));
-    return PICOKEYS_OK;
+    if (r != PICOKEYS_OK) {
+        mbedtls_rsa_free(ctx);
+    }
+    return r;
 }
 
 int load_private_key_ec(mbedtls_ecp_keypair *ctx, file_t *fkey, uint16_t operation, bool internal_firmware) {

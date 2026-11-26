@@ -186,67 +186,66 @@ static int test_ec(void) {
     return r;
 }
 
-/* Key generation, then the reconstruction the HSM does on every private-key
- * use (P and Q to a full key), then sign, decrypt and verify. */
+/* Key generation, then what the HSM does for each private-key command:
+ * load the stored key into a fresh context (rsa_key_decode, the same
+ * function load_private_key_rsa uses, on the format store_keys writes),
+ * then sign or decrypt. Each operation gets its own fresh context, as in
+ * the firmware, so both include mbedtls's first-use blinding setup. */
 static int test_rsa(unsigned int bits) {
-    mbedtls_rsa_context key, rebuilt;
-    mbedtls_mpi P, Q, E;
+    mbedtls_rsa_context key, ctx;
     uint8_t hash[32];
+    static uint8_t blob[RSA_KEY_MAX_ENCODED];
+    uint16_t blob_len = 0;
     size_t len = bits / 8;
     int r;
 
     mbedtls_rsa_init(&key);
-    mbedtls_rsa_init(&rebuilt);
-    mbedtls_mpi_init(&P);
-    mbedtls_mpi_init(&Q);
-    mbedtls_mpi_init(&E);
+    mbedtls_rsa_init(&ctx);
     random_fill_buffer(BYTE_ARRAY(hash, sizeof(hash)));
 
     bench_t t = bench_begin();
     r = mbedtls_rsa_gen_key(&key, random_fill_iterator, NULL, bits, 65537);
     bench_end(BENCH_RSA_KEYGEN, bits, t);
+    if (r == 0 && rsa_key_encode(&key, blob, sizeof(blob), &blob_len) != PICOKEYS_OK) {
+        r = -1;
+    }
 
     for (int i = 0; i < 4 && r == 0; i++) {
-        mbedtls_rsa_free(&rebuilt);
-        mbedtls_rsa_init(&rebuilt);
-        r = mbedtls_rsa_export(&key, NULL, &P, &Q, NULL, &E);
+        mbedtls_rsa_free(&ctx);
+        mbedtls_rsa_init(&ctx);
         t = bench_begin();
-        if (r == 0) {
-            r = mbedtls_rsa_import(&rebuilt, NULL, &P, &Q, NULL, &E);
-        }
-        if (r == 0) {
-            r = mbedtls_rsa_complete(&rebuilt);
-        }
-        if (r == 0) {
-            r = mbedtls_rsa_check_privkey(&rebuilt);
-        }
+        r = rsa_key_decode(&ctx, blob, blob_len) == PICOKEYS_OK ? 0 : -1;
         bench_end(BENCH_RSA_RECONSTRUCT, bits, t);
 
         if (r == 0) {
             t = bench_begin();
-            r = mbedtls_rsa_pkcs1_sign(&rebuilt, random_fill_iterator, NULL, MBEDTLS_MD_SHA256, sizeof(hash), hash, bench_out);
+            r = mbedtls_rsa_pkcs1_sign(&ctx, random_fill_iterator, NULL, MBEDTLS_MD_SHA256, sizeof(hash), hash, bench_out);
             bench_end(BENCH_RSA_SIGN, bits, t);
         }
         if (r == 0) {
             t = bench_begin();
-            r = mbedtls_rsa_pkcs1_verify(&rebuilt, MBEDTLS_MD_SHA256, sizeof(hash), hash, bench_out);
+            r = mbedtls_rsa_pkcs1_verify(&ctx, MBEDTLS_MD_SHA256, sizeof(hash), hash, bench_out);
             bench_end(BENCH_RSA_VERIFY, bits, t);
         }
         if (r == 0) {
-            /* Raw private operation on a value below N, as DECIPHER does. */
+            /* Raw private operation on a value below N, as DECIPHER does,
+               on its own freshly loaded context. */
+            mbedtls_rsa_free(&ctx);
+            mbedtls_rsa_init(&ctx);
+            r = rsa_key_decode(&ctx, blob, blob_len) == PICOKEYS_OK ? 0 : -1;
             random_fill_buffer(BYTE_ARRAY(bench_buf, len));
             bench_buf[0] = 0;
             t = bench_begin();
-            r = mbedtls_rsa_private(&rebuilt, random_fill_iterator, NULL, bench_buf, bench_out);
+            if (r == 0) {
+                r = mbedtls_rsa_private(&ctx, random_fill_iterator, NULL, bench_buf, bench_out);
+            }
             bench_end(BENCH_RSA_DECRYPT, bits, t);
         }
     }
 
-    mbedtls_mpi_free(&P);
-    mbedtls_mpi_free(&Q);
-    mbedtls_mpi_free(&E);
     mbedtls_rsa_free(&key);
-    mbedtls_rsa_free(&rebuilt);
+    mbedtls_rsa_free(&ctx);
+    mbedtls_platform_zeroize(blob, sizeof(blob));
     mbedtls_platform_zeroize(bench_buf, sizeof(bench_buf));
     mbedtls_platform_zeroize(bench_out, sizeof(bench_out));
     return r;
