@@ -107,6 +107,7 @@ extern const uint8_t sc_hsm_aid[];
 
 extern int pin_reset_retries(const file_t *pin, bool);
 extern int pin_wrong_retry(const file_t *pin);
+extern int pin_tries_left(const file_t *pin);
 extern void select_file(file_t *pe);
 
 extern int add_cert_puk_store(const_byte_array_t data, bool copy);

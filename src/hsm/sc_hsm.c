@@ -32,6 +32,8 @@
 #include "random.h"
 #include "object_authorization.h"
 #include "version.h"
+#include "counter_log.h"
+#include "mbedtls/constant_time.h"
 
 const uint8_t sc_hsm_aid[] = {
     11,
@@ -573,9 +575,96 @@ int parse_ef_dir(const file_t *f, int mode) {
     return (int)(2 + (2 + sc_hsm_aid[0]) + (2 + strlen(label)));
 }
 
+/* Retry counters. Where the SDK's counter log is available (counter_log.c),
+   it holds them: an attempt is in flash before the PIN is compared, and a
+   login erases nothing. The EF_*_RETRIES files remain the fallback (ESP32,
+   or a device whose first data sectors the file system already uses) and
+   the source of the counts when a device first moves to the log. The limits
+   stay in the files at fid + 1. */
+#define PIN_COUNTER_USER 0
+#define PIN_COUNTER_SO   1
+
+static int pin_counter_id(const file_t *pin) {
+    if (pin && pin == file_pin1) {
+        return PIN_COUNTER_USER;
+    }
+    if (pin && pin == file_sopin) {
+        return PIN_COUNTER_SO;
+    }
+    return -1;
+}
+
+static uint8_t pin_file_byte(uint16_t fid) {
+    file_t *f = file_search(fid);
+    return file_has_data(f) ? file_read_uint8(f) : 0;
+}
+
+static uint8_t pin_max_retries(const file_t *pin) {
+    return pin_file_byte(pin->fid + 1);
+}
+
+/* Failures recorded in the old files, for migration. */
+static uint8_t pin_file_failures(uint16_t pin_fid) {
+    uint8_t max = pin_file_byte(pin_fid + 1), act = pin_file_byte(pin_fid + 2);
+    return act < max ? (uint8_t)(max - act) : 0;
+}
+
+static bool pin_log_ready(void) {
+    if (!counter_log_active()) {
+        return false;
+    }
+    uint8_t carry[COUNTER_LOG_IDS] = { 0 };
+    carry[PIN_COUNTER_USER] = pin_file_failures(EF_PIN1);
+    carry[PIN_COUNTER_SO] = pin_file_failures(EF_SOPIN);
+    return counter_log_open(carry) == PICOKEYS_OK;
+}
+
+/* Tries left before `pin` blocks; 0 means blocked. */
+int pin_tries_left(const file_t *pin) {
+    int id = pin_counter_id(pin);
+    if (id >= 0 && pin_log_ready()) {
+        int failures = counter_log_failures((uint8_t)id);
+        int max = pin_max_retries(pin);
+        if (failures < 0) {
+            return 0;
+        }
+        return failures >= max ? 0 : max - failures;
+    }
+    return pin ? pin_file_byte(pin->fid + 2) : 0;
+}
+
+#if defined(HSM_COUNTER_TEST_HOOK)
+#if !defined(ENABLE_EMULATION)
+#error "HSM_COUNTER_TEST_HOOK is for emulator test builds only"
+#endif
+#include <stdlib.h>
+#include <unistd.h>
+/* Emulator test builds only: stops the process at a named point, as a power
+   cut would, when PICO_HSM_CUT_AT names it. */
+static void counter_test_cut(const char *point) {
+    const char *cut = getenv("PICO_HSM_CUT_AT");
+    if (cut && strcmp(cut, point) == 0) {
+        fflush(stdout);
+        _exit(3);
+    }
+}
+#else
+#define counter_test_cut(point) ((void)0)
+#endif
+
 int pin_reset_retries(const file_t *pin, bool force) {
     if (!pin) {
         return PICOKEYS_ERR_NULL_PARAM;
+    }
+    int id = pin_counter_id(pin);
+    if (id >= 0 && pin_log_ready()) {
+        if (!force && pin_tries_left(pin) == 0) {
+            return PICOKEYS_ERR_BLOCKED;
+        }
+        if (counter_log_failures((uint8_t)id) == 0) {
+            return PICOKEYS_OK;
+        }
+        return counter_log_reset((uint8_t)id);
     }
     const file_t *max = file_search(pin->fid + 1);
     const file_t *act = file_search(pin->fid + 2);
@@ -689,14 +778,43 @@ uint16_t check_pin(const file_t *pin, const_byte_array_t data) {
     else {
         return SW_WRONG_DATA();
     }
-    if (memcmp(file_get_data(pin) + off, dhash, sizeof(dhash)) != 0) {
+    /* With the counter log: refuse a blocked PIN without writing, and put
+       the attempt in flash before comparing, so a power cut at any later
+       point costs the try. */
+    int counter = pin_counter_id(pin);
+    bool use_log = counter >= 0 && pin_log_ready();
+    if (use_log) {
+        if (pin_tries_left(pin) == 0) {
+            mbedtls_platform_zeroize(dhash, sizeof(dhash));
+            return SW_PIN_BLOCKED();
+        }
+        if (counter_log_attempt((uint8_t)counter) != PICOKEYS_OK) {
+            mbedtls_platform_zeroize(dhash, sizeof(dhash));
+            return SW_MEMORY_FAILURE();
+        }
+        counter_test_cut("after-attempt");
+    }
+    bool match = mbedtls_ct_memcmp(file_get_data(pin) + off, dhash, sizeof(dhash)) == 0;
+    mbedtls_platform_zeroize(dhash, sizeof(dhash));
+    if (!match) {
+        if (use_log) {
+            int left = pin_tries_left(pin);
+            return left == 0 ? SW_PIN_BLOCKED() : set_res_sw(0x63, 0xc0 | (uint8_t)left);
+        }
         int retries;
         if ((retries = pin_wrong_retry(pin)) < PICOKEYS_OK) {
             return SW_PIN_BLOCKED();
         }
         return set_res_sw(0x63, 0xc0 | (uint8_t)retries);
     }
-    int r = pin_reset_retries(pin, false);
+    int r;
+    if (use_log) {
+        counter_test_cut("before-succeed");
+        r = counter_log_succeed((uint8_t)counter);
+    }
+    else {
+        r = pin_reset_retries(pin, false);
+    }
     if (r == PICOKEYS_ERR_BLOCKED) {
         return SW_PIN_BLOCKED();
     }

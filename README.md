@@ -370,6 +370,14 @@ the button.
   with a scripted answer per request, and checks every gated command,
   including that refused commands leave state unchanged. The hook is
   refused outside emulator builds.
+- **PIN retry counters** (`tests/counters`): `tests/counters/run.sh` builds
+  the emulator with `-DHSM_COUNTER_TEST_HOOK=1` (power-cut points, and 24
+  events per log epoch so rollovers come quickly). Each test runs its own
+  emulator and restarts it on the same flash: counts survive restarts, a
+  power cut after the attempt is recorded costs the try, a blocked PIN
+  writes nothing, rollovers carry counts, torn bytes are sealed, and
+  INITIALIZE starts a new epoch. With `OLD_TREE` set to a source tree from
+  before the log, it also checks migration from the old counter files.
 
 ## Changes from upstream
 
@@ -379,6 +387,7 @@ the button.
 | hsm | `WS2812_PIN`, `LED_ORDER` (all six orders), `LED_BRIGHTNESS`, `UP_BTN_TIMEOUT` build options |
 | hsm | Physical presence required for destructive commands, independent of `EF_DEVOPS` |
 | hsm | A press approves a key's files, or one file, for the session: one press per OpenSC action |
+| sdk, hsm | PIN retry counters in an append-only log: the attempt is in flash before the PIN is compared, no erase per login |
 | hsm | Presence for private-key use defaults to on; `HSM_OPT_BOOTSEL_BUTTON` now opts *out* |
 | hsm | Presence requests carry the configured timeout; `FORCE_BUTTON_WAIT` on by default |
 | hsm | Vendor-key secure-boot command compiled out by default (`VENDOR_SECURE_BOOT`) |

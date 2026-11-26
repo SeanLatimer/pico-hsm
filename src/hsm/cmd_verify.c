@@ -40,10 +40,11 @@ int cmd_verify(void) {
         if (apdu.nc > 0) {
             return check_pin(file_pin1, CONST_BYTE_ARRAY(apdu.data, (uint16_t)apdu.nc));
         }
-        if (file_read_uint8(file_retries_pin1) == 0) {
+        int left = pin_tries_left(file_pin1);
+        if (left == 0) {
             return SW_PIN_BLOCKED();
         }
-        return set_res_sw(0x63, 0xc0 | file_read_uint8(file_retries_pin1));
+        return set_res_sw(0x63, 0xc0 | (uint8_t)left);
     }
     else if (p2 == 0x88) {   //SOPin
         if (file_read_uint8(file_sopin) == 0) { //not initialized
@@ -52,13 +53,14 @@ int cmd_verify(void) {
         if (apdu.nc > 0) {
             return check_pin(file_sopin, CONST_BYTE_ARRAY(apdu.data, (uint16_t)apdu.nc));
         }
-        if (file_read_uint8(file_retries_sopin) == 0) {
+        int left = pin_tries_left(file_sopin);
+        if (left == 0) {
             return SW_PIN_BLOCKED();
         }
         if (has_session_sopin) {
             return SW_OK();
         }
-        return set_res_sw(0x63, 0xc0 | file_read_uint8(file_retries_sopin));
+        return set_res_sw(0x63, 0xc0 | (uint8_t)left);
     }
     return SW_REFERENCE_NOT_FOUND();
 }

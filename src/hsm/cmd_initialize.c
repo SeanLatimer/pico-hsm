@@ -16,6 +16,7 @@
  */
 
 #include "sc_hsm.h"
+#include "counter_log.h"
 #include "crypto_utils.h"
 #include "files.h"
 #include "random.h"
@@ -273,6 +274,13 @@ int cmd_initialize(void) {
         reset_puk_store();
         /* Every key and file is gone, so earlier approvals mean nothing. */
         presence_scope_reset();
+        /* New PINs start with no failures. */
+        if (counter_log_active()) {
+            const uint8_t zero[COUNTER_LOG_IDS] = { 0 };
+            if (counter_log_new_epoch(zero) != PICOKEYS_OK) {
+                return SW_MEMORY_FAILURE();
+            }
+        }
     }
     else {   //free memory bytes request
         int heap_left = heapLeft();

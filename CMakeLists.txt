@@ -197,6 +197,16 @@ if(NOT ESP_PLATFORM)
         target_compile_definitions(pico_hsm PRIVATE HSM_PRESENCE_TEST_HOOK=1)
     endif()
 
+    option(HSM_COUNTER_TEST_HOOK "Emulator only: power-cut points and a small counter log for tests/counters" OFF)
+    if(HSM_COUNTER_TEST_HOOK)
+        if(NOT ENABLE_EMULATION)
+            message(FATAL_ERROR "HSM_COUNTER_TEST_HOOK requires ENABLE_EMULATION")
+        endif()
+        message(STATUS "Counter test hook:\t enabled (emulator test build)")
+        # 24 events per epoch, so the tests reach a rollover quickly.
+        target_compile_definitions(pico_hsm PRIVATE HSM_COUNTER_TEST_HOOK=1 COUNTER_LOG_TEST_EVENTS=24)
+    endif()
+
     option(REQUIRE_PRESENCE "Require a button press for private-key operations unless the host opts out" ON)
     if(REQUIRE_PRESENCE)
         message(STATUS "Presence for key use:\t default ON (HSM_OPT_BOOTSEL_BUTTON opts out)")
