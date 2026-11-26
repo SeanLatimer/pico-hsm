@@ -122,6 +122,8 @@ def main():
     ap.add_argument("--reset", action="store_true", help="clear the probe table and exit")
     ap.add_argument("--probes-only", action="store_true")
     ap.add_argument("--rsa4096", action="store_true")
+    ap.add_argument("--only", help="comma-separated test names to run, e.g. sha,aes,ec,rsa2048 "
+                    "(RSA key generation is slow: rsa3072 can take about 10 minutes on an RP2350)")
     ap.add_argument("--json", help="also write the results to this file")
     args = ap.parse_args()
 
@@ -133,6 +135,12 @@ def main():
     if not args.probes_only:
         card.bench(0x02)
         tests = TESTS + ([TEST_RSA4096] if args.rsa4096 else [])
+        if args.only:
+            wanted = {n.strip() for n in args.only.split(",") if n.strip()}
+            known = {name for _, name in TESTS + [TEST_RSA4096]}
+            if wanted - known:
+                sys.exit(f"unknown test(s): {', '.join(sorted(wanted - known))}")
+            tests = [(tid, name) for tid, name in TESTS + [TEST_RSA4096] if name in wanted]
         for tid, name in tests:
             print(f"running {name}...", file=sys.stderr)
             card.bench(0x10, tid)
