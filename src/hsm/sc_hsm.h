@@ -132,6 +132,11 @@ extern int load_private_key_ec(mbedtls_ecp_keypair *ctx, file_t *fkey, uint16_t 
 extern int load_private_key_ecdh(mbedtls_ecp_keypair *ctx, file_t *fkey, uint16_t operation, bool internal_firmware);
 extern bool wait_button_pressed(void);
 extern bool wait_button_pressed_always(void);
+extern void presence_scope_reset(void);
+extern bool presence_for_key(uint8_t key_id);
+extern bool presence_for_file(uint16_t fid);
+extern void presence_note_created(uint16_t fid);
+extern bool presence_creation_free(uint16_t fid);
 extern int store_keys(void *key_ctx, int type, uint8_t key_id);
 extern int find_and_store_meta_key(uint8_t key_id);
 extern file_t *hsm_key_search(uint8_t key_id);

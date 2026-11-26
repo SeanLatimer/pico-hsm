@@ -271,6 +271,8 @@ int cmd_initialize(void) {
         }
         flash_commit();
         reset_puk_store();
+        /* Every key and file is gone, so earlier approvals mean nothing. */
+        presence_scope_reset();
     }
     else {   //free memory bytes request
         int heap_left = heapLeft();

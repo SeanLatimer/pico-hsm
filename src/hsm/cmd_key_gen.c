@@ -54,8 +54,9 @@ int cmd_key_gen(void) {
     if (!isUserAuthenticated) {
         return SW_SECURITY_STATUS_NOT_SATISFIED();
     }
-    /* Physical presence: destructive without it. */
-    if (wait_button_pressed_always() == true) { //timeout or cancelled
+    /* Physical presence: it may overwrite a key. One press covers this key's
+       files for the rest of the session (see presence_for_key). */
+    if (presence_for_key(key_id)) { //timeout or cancelled
         return SW_SECURITY_STATUS_NOT_SATISFIED();
     }
     if (p2 == 0xB3) {

@@ -22,10 +22,11 @@
 
 int cmd_update_ef(void) {
     uint8_t p1 = P1(apdu), p2 = P2(apdu);
-    /* Physical presence: destructive without it. */
-    if (wait_button_pressed_always() == true) { //timeout or cancelled
-        return SW_SECURITY_STATUS_NOT_SATISFIED();
-    }
+    /* Physical presence is checked below, once it is known whether the file
+       exists. Overwriting an existing file needs a press, unless one earlier
+       in the session approved it (see presence_for_file). Creating a file
+       does not; it is then approved for the rest of the session, so OpenSC
+       can write it in pieces. Every check before it only reads. */
     uint16_t fid = (p1 << 8) | p2;
     const uint8_t *data = NULL;
     uint32_t offset = 0;
@@ -94,6 +95,9 @@ int cmd_update_ef(void) {
         if (!object_exists && r != PICOKEYS_ERR_FILE_NOT_FOUND) {
             return SW_EXEC_ERROR();
         }
+        if ((object_exists || !presence_creation_free(target_fid)) && presence_for_file(target_fid)) { //timeout or cancelled
+            return SW_SECURITY_STATUS_NOT_SATISFIED();
+        }
         if (offset > 0 && (!object_exists || offset > old_size)) {
             return SW_DATA_INVALID();
         }
@@ -121,7 +125,19 @@ int cmd_update_ef(void) {
         }
         r = hsm_key_container_store_object((uint8_t)target_fid, object_type, CONST_BYTE_ARRAY(object_data, new_size));
         free(object_data);
-        return r == PICOKEYS_OK ? SW_OK() : SW_MEMORY_FAILURE();
+        if (r != PICOKEYS_OK) {
+            return SW_MEMORY_FAILURE();
+        }
+        if (!object_exists) {
+            presence_note_created(target_fid);
+        }
+        return SW_OK();
+    }
+    /* An existing file with no data has nothing to protect: writing to it
+       counts as creating it. */
+    bool file_existed = ef && file_has_data(ef);
+    if ((file_existed || !presence_creation_free(target_fid)) && presence_for_file(target_fid)) { //timeout or cancelled
+        return SW_SECURITY_STATUS_NOT_SATISFIED();
     }
     if (data_len == 0 && offset == 0) { //new file
         ef = file_new(fid);
@@ -156,6 +172,9 @@ int cmd_update_ef(void) {
             }
         }
         flash_commit();
+    }
+    if (!file_existed && ef) {
+        presence_note_created(ef->fid);
     }
     return SW_OK();
 }

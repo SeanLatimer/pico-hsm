@@ -208,14 +208,41 @@ and independent of `EF_DEVOPS`, so no host can disable them:
 | INS | Command |
 |---|---|
 | `50` | INITIALIZE — erases every key and file |
-| `E4` | DELETE_FILE — deletes keys and certificates |
-| `46` / `48` | KEYPAIR_GEN / KEY_GEN — overwrite an existing key id |
-| `74` | UNWRAP — can overwrite a key id |
+| `E4` | DELETE_FILE — deletes keys and certificates (see below) |
+| `46` / `48` | KEYPAIR_GEN / KEY_GEN — overwrite an existing key id (see below) |
+| `74` | UNWRAP — can overwrite a key id (see below) |
 | `52` P1=3,4 | KEY_DOMAIN delete / reset shares — discards the DKEK |
-| `D7` | UPDATE_EF — overwrites certificates and data objects |
+| `D7` | UPDATE_EF — overwriting an existing file (see below) |
 | `24` / `2C` | CHANGE_PIN / RESET_RETRY — credential changes |
 | `1F` (rescue) | REBOOT_BOOTSEL |
 | `1C` P1=1 (rescue) | PHY write — LED, VID/PID, button timeout, USB interfaces |
+
+**One press per action.** OpenSC never edits a file in place. Generating
+a key sends KEYPAIR_GEN, then deletes the key's certificate file, rewrites
+it in pieces and writes the key's description: nine gated commands.
+Importing a 4 KB certificate deletes the old file and writes the new one in
+about 30 pieces. So a press approves what the action is about, for the rest
+of the session:
+
+- A press for a key (KEYPAIR_GEN, KEY_GEN, UNWRAP), or for deleting or
+  overwriting one of its files, approves that key's files: the key, its
+  description (`C4`), its certificate (`CE`) and certificate description
+  (`C8`). The device key (id 0) is never approved this way.
+- A press for any other existing file approves that file.
+- Creating a PKCS#15 object file (descriptions, certificates, data
+  objects) needs no press, and approves only that file, so its remaining
+  pieces go through. Creating a key's certificate does not approve the key:
+  deleting the key still asks. The firmware's own files always ask.
+- Approvals end with the session: when the applet is selected again or
+  unloaded, and after INITIALIZE.
+
+Another key's files, and anything not covered above, still ask. Generating
+a key and importing a certificate each cost one press. Checked on a
+Waveshare RP2350-One (2026-11-26) with `pkcs11-tool`: generating an EC key
+took one press (four or five before this change), and importing a 3.9 KB
+certificate in a new session took one press and read back identical. The
+import took 44 s, nearly all of it flash writes: every piece is committed
+separately.
 
 The rescue-applet checks are upstream's. This fork makes them real by
 defining `FORCE_BUTTON_WAIT`. `1F` matters more than it looks: it drops
@@ -252,6 +279,9 @@ core 0 and the rescue-applet checks still need testing on hardware.
 - Recovery needs physical access. A device in another location cannot be
   reinitialised, unblocked or re-PINned remotely.
 - Every key you generate — the root, and each intermediate — costs a press.
+- A host holding the PIN can create new descriptions, certificates and data
+  objects without a press, for example a certificate for a key that has
+  none. Replacing or deleting anything that already exists still asks.
 - Read-only operations are untouched: `sc-hsm-tool` status, `LIST_KEYS`,
   `SELECT_FILE`, `READ_BINARY` and PIN verification need no press.
 
@@ -348,6 +378,7 @@ the button.
 | hsm | Board profiles in `boards/`, selected with `HSM_BOARD`; TENSTAR profile with a 16 MB partition table |
 | hsm | `WS2812_PIN`, `LED_ORDER` (all six orders), `LED_BRIGHTNESS`, `UP_BTN_TIMEOUT` build options |
 | hsm | Physical presence required for destructive commands, independent of `EF_DEVOPS` |
+| hsm | A press approves a key's files, or one file, for the session: one press per OpenSC action |
 | hsm | Presence for private-key use defaults to on; `HSM_OPT_BOOTSEL_BUTTON` now opts *out* |
 | hsm | Presence requests carry the configured timeout; `FORCE_BUTTON_WAIT` on by default |
 | hsm | Vendor-key secure-boot command compiled out by default (`VENDOR_SECURE_BOOT`) |

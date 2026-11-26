@@ -246,6 +246,7 @@ void reset_puk_store(void) {
 
 void init_sc_hsm(void) {
     scan_all();
+    presence_scope_reset();
     hsm_object_authorization_session_invalidate();
     has_session_pin = has_session_sopin = false;
     isUserAuthenticated = false;
@@ -261,6 +262,7 @@ void init_sc_hsm(void) {
 }
 
 int sc_hsm_unload(void) {
+    presence_scope_reset();
     hsm_object_authorization_session_invalidate();
     has_session_pin = has_session_sopin = false;
     isUserAuthenticated = false;
@@ -384,6 +386,141 @@ bool wait_button_pressed_always(void) {
 #else
     return false;
 #endif
+}
+
+/* Presence approvals for the current session.
+
+   OpenSC never edits a file in place: generating a key sends KEYPAIR_GEN,
+   then deletes and rewrites the key's certificate file in pieces, then
+   writes its description; importing a certificate deletes the old file and
+   writes the new one in 200-odd-byte pieces. Gating every command made one
+   action cost one press per command (9 for a key, about 33 for a 4 KB
+   certificate). A press now approves what the action is about:
+
+   - a press for a key (KEYPAIR_GEN, KEY_GEN, UNWRAP), or for deleting or
+     overwriting one of a key's files, approves that key's files: the key
+     itself, its description (PRKD), its certificate and certificate
+     description. Key 0, the device key, is never approved as a set;
+   - a press for any other existing file approves that file;
+   - a file created in this session may be written without a press.
+     Creating a file approves only that file, never the key's set, so a
+     host can't create a key's certificate and then delete the key unasked.
+
+   Approvals end with the session: applet select or unload, and INITIALIZE.
+   Commands outside this scheme (INITIALIZE, KEY_DOMAIN deletes, PIN
+   changes) still ask every time. */
+#define PRESENCE_APPROVED_FILES 16
+static uint8_t presence_keys[256 / 8];
+static uint16_t presence_files[PRESENCE_APPROVED_FILES];
+static uint8_t presence_files_next = 0;
+
+void presence_scope_reset(void) {
+    memset(presence_keys, 0, sizeof(presence_keys));
+    memset(presence_files, 0, sizeof(presence_files));
+    presence_files_next = 0;
+}
+
+/* The key a file belongs to, or -1 for a file that isn't part of a key. */
+static int presence_key_of(uint16_t fid) {
+    uint8_t prefix = (uint8_t)(fid >> 8), id = (uint8_t)fid;
+    if (id == 0) {
+        return -1;
+    }
+    if (prefix == KEY_PREFIX || prefix == PRKD_PREFIX || prefix == CD_PREFIX || prefix == EE_CERTIFICATE_PREFIX) {
+        return id;
+    }
+    return -1;
+}
+
+static bool presence_key_approved(uint8_t key_id) {
+    return key_id != 0 && (presence_keys[key_id >> 3] & (1u << (key_id & 7))) != 0;
+}
+
+static void presence_approve_key(uint8_t key_id) {
+    if (key_id != 0) {
+        presence_keys[key_id >> 3] |= (uint8_t)(1u << (key_id & 7));
+    }
+}
+
+static void presence_approve_file(uint16_t fid) {
+    if (fid == 0) {
+        return;
+    }
+    for (size_t i = 0; i < PRESENCE_APPROVED_FILES; i++) {
+        if (presence_files[i] == fid) {
+            return;
+        }
+    }
+    /* When full, the oldest approval goes: at worst one more press. */
+    presence_files[presence_files_next] = fid;
+    presence_files_next = (uint8_t)((presence_files_next + 1) % PRESENCE_APPROVED_FILES);
+}
+
+static bool presence_file_approved(uint16_t fid) {
+    int key = presence_key_of(fid);
+    if (key >= 0 && presence_key_approved((uint8_t)key)) {
+        return true;
+    }
+    for (size_t i = 0; fid != 0 && i < PRESENCE_APPROVED_FILES; i++) {
+        if (presence_files[i] == fid) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Presence for creating or replacing key `key_id`. Returns true to refuse. */
+bool presence_for_key(uint8_t key_id) {
+    if (presence_key_approved(key_id)) {
+        return false;
+    }
+    bool refuse = wait_button_pressed_always();
+    if (!refuse) {
+        presence_approve_key(key_id);
+    }
+    return refuse;
+}
+
+/* Presence for deleting or overwriting the existing file `fid`. Returns
+   true to refuse. */
+bool presence_for_file(uint16_t fid) {
+    if (presence_file_approved(fid)) {
+        return false;
+    }
+    bool refuse = wait_button_pressed_always();
+    if (!refuse) {
+        int key = presence_key_of(fid);
+        if (key >= 0) {
+            presence_approve_key((uint8_t)key);
+        }
+        else {
+            presence_approve_file(fid);
+        }
+    }
+    return refuse;
+}
+
+/* Whether `fid` is a PKCS#15 object file that may be created without a
+   press: descriptions, certificates and data objects. The firmware's own
+   files (options, PINs, PHY and so on) always ask, even when empty. */
+bool presence_creation_free(uint16_t fid) {
+    switch (fid >> 8) {
+        case PRKD_PREFIX:
+        case CD_PREFIX:
+        case DCOD_PREFIX:
+        case CA_CERTIFICATE_PREFIX:
+        case EE_CERTIFICATE_PREFIX:
+        case DATA_PREFIX:
+        case PROT_DATA_PREFIX:
+            return (fid & 0xff) != 0;
+        default:
+            return false;
+    }
+}
+
+/* Records a file this session created, so later pieces of it need no press. */
+void presence_note_created(uint16_t fid) {
+    presence_approve_file(fid);
 }
 
 #ifndef HSM_TOKEN_MANUFACTURER

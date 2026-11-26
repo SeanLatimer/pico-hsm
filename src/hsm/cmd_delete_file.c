@@ -26,10 +26,10 @@ int cmd_delete_file(void) {
     if (!isUserAuthenticated) {
         return SW_SECURITY_STATUS_NOT_SATISFIED();
     }
-    /* Physical presence: destructive without it. */
-    if (wait_button_pressed_always() == true) { //timeout or cancelled
-        return SW_SECURITY_STATUS_NOT_SATISFIED();
-    }
+    /* Physical presence is checked below, once the target is known: a
+       press approves that file, or the whole key it belongs to, for the
+       rest of the session (see presence_for_file). Every check before it
+       only reads, so a refusal still leaves the device unchanged. */
 
     if (apdu.nc == 0) {
         ef = currentEF;
@@ -48,6 +48,9 @@ int cmd_delete_file(void) {
     uint16_t object_type = 0;
     file_t *marker = file_search((HSM_OBJECT_PREFIX << 8) | (logical_fid & 0xff));
     if (hsm_key_container_fid_object(logical_fid, &object_type) && hsm_key_container_is_marker(marker)) {
+        if (presence_for_file(logical_fid)) { //timeout or cancelled
+            return SW_SECURITY_STATUS_NOT_SATISFIED();
+        }
         int r = hsm_key_container_remove_object((uint8_t)logical_fid, object_type);
         if (r == PICOKEYS_NO_LOGIN) {
             return SW_SECURITY_STATUS_NOT_SATISFIED();
@@ -67,6 +70,9 @@ int cmd_delete_file(void) {
         return SW_SECURITY_STATUS_NOT_SATISFIED();
     }
     if (logical_fid == EF_KEY_DEV) {
+        return SW_SECURITY_STATUS_NOT_SATISFIED();
+    }
+    if (presence_for_file(logical_fid)) { //timeout or cancelled
         return SW_SECURITY_STATUS_NOT_SATISFIED();
     }
     if ((ef->fid >> 8) == HSM_OBJECT_PREFIX) {

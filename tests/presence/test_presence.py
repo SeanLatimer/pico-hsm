@@ -100,6 +100,47 @@ def new_ec_key(dev):
     return keyid
 
 
+HSM_AID = bytes.fromhex("E82B0601040181C31F0201")
+
+
+def new_session(dev):
+    """Select the applet again and log in: a press from before no longer
+    approves anything (approvals last for one session)."""
+    _, sw = raw(dev, 0x00, 0xA4, 0x04, 0x04, HSM_AID)
+    assert sw == 0x9000, hex(sw)
+    assert login(dev) == 0x9000
+
+
+def ber_len(n):
+    if n < 0x80:
+        return bytes([n])
+    if n < 0x100:
+        return bytes([0x81, n])
+    return bytes([0x82, n >> 8, n & 0xFF])
+
+
+def write_ef(dev, fid, offset, data):
+    """One UPDATE_EF piece: tag 54 offset, tag 53 data, as OpenSC sends it."""
+    body = bytes([0x54, 0x02, offset >> 8, offset & 0xFF, 0x53]) + ber_len(len(data)) + data
+    return raw(dev, 0x00, 0xD7, fid >> 8, fid & 0xFF, body)[1]
+
+
+def read_ef(dev, fid):
+    resp, sw = raw(dev, 0x00, 0xB1, fid >> 8, fid & 0xFF, bytes([0x54, 0x02, 0x00, 0x00]))
+    return resp if sw == 0x9000 else None
+
+
+def write_in_pieces(dev, fid, data, piece=230):
+    """Delete-free rewrite in pieces, as OpenSC does after DELETE_FILE:
+    create the file empty, then write it at increasing offsets."""
+    assert write_ef(dev, fid, 0, b"") == 0x9000
+    for off in range(0, len(data), piece):
+        sw = write_ef(dev, fid, off, data[off:off + piece])
+        if sw != 0x9000:
+            return sw
+    return 0x9000
+
+
 def refused(sw):
     return sw != 0x9000
 
@@ -139,6 +180,7 @@ def test_initialize_refused_keeps_device(dev, word):
 
 def test_delete_file_refused_keeps_key(dev):
     keyid = new_ec_key(dev)
+    new_session(dev)
     before = len(requests())
     answer("timeout")
     _, sw = raw(dev, 0x00, 0xE4, data=bytes([0xCC, keyid]))
@@ -164,6 +206,7 @@ def test_keypair_gen_refused_keeps_existing_key(dev):
     gen = [k for k in sent if k.get("command") == 0x46][-1]
     cert_before = bytes(dev.get_contents(EE_PREFIX, keyid))
     keys = key_ids(dev)
+    new_session(dev)
     before = len(requests())
     answer("timeout")
     _, sw = raw(dev, 0x00, 0x46, keyid, 0x00, bytes(gen["data"]))   # overwrite same id
@@ -193,15 +236,14 @@ def test_unwrap_refused_creates_nothing(dev):
     assert key_ids(dev) == keys
 
 
-def test_update_ef_refused_writes_nothing(dev):
+def test_update_ef_overwrite_refused_writes_nothing(dev):
+    assert write_ef(dev, 0xCF07, 0, b"\xde\xad\xbe\xef") == 0x9000   # data object CF07
+    new_session(dev)
     before = len(requests())
     answer("timeout")
-    data = bytes([0x54, 0x02, 0x00, 0x00, 0x53, 0x04]) + b"\xde\xad\xbe\xef"
-    _, sw = raw(dev, 0x00, 0xD7, 0xCF, 0x07, data)   # data object EE07
-    assert refused(sw)
+    assert refused(write_ef(dev, 0xCF07, 0, b"\x00\x11\x22\x33"))
     assert gated(before, 0xD7)
-    _, sw = raw(dev, 0x00, 0xB1, 0xCF, 0x07, bytes([0x54, 0x02, 0x00, 0x00]))
-    assert sw != 0x9000, "refused UPDATE_EF still created the file"
+    assert read_ef(dev, 0xCF07) == b"\xde\xad\xbe\xef"
 
 
 def test_change_pin_refused_keeps_pin(dev):
@@ -245,6 +287,7 @@ def test_key_domain_delete_refused(dev):
 def test_opt_out_does_not_disable_destructive_gates(dev):
     initialize(dev, options=OPT_RRC | OPT_PRESENCE_OPT_OUT)
     keyid = new_ec_key(dev)
+    new_session(dev)
     before = len(requests())
     answer("timeout")
     _, sw = raw(dev, 0x00, 0xE4, data=bytes([0xCC, keyid]))
@@ -293,6 +336,7 @@ def test_answer_is_used_once(dev):
 
 def test_repeated_refusals_then_success(dev):
     keyid = new_ec_key(dev)
+    new_session(dev)
     before = len(requests())
     for word in ["timeout", "cancel", "timeout"]:
         answer(word)
@@ -321,3 +365,100 @@ def test_every_gate_forces_a_real_wait(dev):
     new_ec_key(dev)
     for r in requests():
         assert "force=1" in r, r
+
+
+# --- One press per action: a press approves a key's files, or one file, for the session ---
+
+CE, C4, C8, CC = 0xCE, 0xC4, 0xC8, 0xCC
+
+
+def fid(prefix, keyid):
+    return (prefix << 8) | keyid
+
+
+def test_key_generation_costs_one_press(dev):
+    """OpenSC's key generation: KEYPAIR_GEN, then delete and rewrite the
+    key's certificate file in pieces, then write its description."""
+    before = len(requests())
+    keyid = new_ec_key(dev)                       # the one press
+    request = bytes(dev.get_contents(EE_PREFIX, keyid))
+    _, sw = raw(dev, 0x00, 0xE4, data=bytes([CE, keyid]))
+    assert sw == 0x9000
+    assert write_in_pieces(dev, fid(CE, keyid), request) == 0x9000
+    assert write_ef(dev, fid(C4, keyid), 0, b"\x30\x03\x02\x01\x01") == 0x9000
+    assert len(requests()) - before == 1, requests()[before:]
+
+
+def test_certificate_import_costs_one_press(dev):
+    """A 3 KB certificate for an existing key, in a later session: one press
+    for the delete, then every piece goes through."""
+    keyid = new_ec_key(dev)
+    new_session(dev)
+    cert = bytes(range(256)) * 12
+    before = len(requests())
+    answer("press")
+    _, sw = raw(dev, 0x00, 0xE4, data=bytes([CE, keyid]))
+    assert sw == 0x9000
+    clear_answer()
+    assert write_in_pieces(dev, fid(CE, keyid), cert) == 0x9000
+    assert len(requests()) - before == 1, requests()[before:]
+    assert bytes(dev.get_contents(EE_PREFIX, keyid)) == cert
+
+
+def test_approval_does_not_cover_another_key(dev):
+    first = new_ec_key(dev)
+    second = new_ec_key(dev)
+    second_cert = bytes(dev.get_contents(EE_PREFIX, second))
+    new_session(dev)
+    answer("press")
+    _, sw = raw(dev, 0x00, 0xE4, data=bytes([CE, first]))   # approves key `first`
+    assert sw == 0x9000
+    before = len(requests())
+    answer("timeout")
+    assert refused(write_ef(dev, fid(CE, second), 0, b"\x00" * 16))
+    assert gated(before, 0xD7)
+    assert bytes(dev.get_contents(EE_PREFIX, second)) == second_cert
+    answer("timeout")
+    _, sw = raw(dev, 0x00, 0xE4, data=bytes([CC, second]))
+    assert refused(sw)
+    assert (CC, second) in key_ids(dev)
+
+
+def test_creating_a_file_does_not_approve_its_key(dev):
+    """Creating a key's certificate description needs no press, but must not
+    let the same session delete the key unasked."""
+    keyid = new_ec_key(dev)
+    new_session(dev)
+    before = len(requests())
+    assert write_ef(dev, fid(C8, keyid), 0, b"\x30\x03\x02\x01\x01") == 0x9000
+    assert len(requests()) == before, "creating a new object file asked for presence"
+    answer("timeout")
+    _, sw = raw(dev, 0x00, 0xE4, data=bytes([CC, keyid]))
+    assert refused(sw)
+    assert (CC, keyid) in key_ids(dev)
+
+
+def test_approval_ends_with_the_session(dev):
+    keyid = new_ec_key(dev)                       # approves the key's files
+    _, sw = raw(dev, 0x00, 0xE4, data=bytes([CE, keyid]))
+    assert sw == 0x9000                            # same session: no press
+    new_session(dev)
+    before = len(requests())
+    answer("timeout")
+    _, sw = raw(dev, 0x00, 0xE4, data=bytes([CC, keyid]))
+    assert refused(sw)
+    assert gated(before, 0xE4)
+    assert (CC, keyid) in key_ids(dev)
+
+
+def test_reinitialise_clears_approvals(dev):
+    """INITIALIZE in the same session must not leave earlier approvals: the
+    key a press approved is gone, and its id must ask again."""
+    keyid = new_ec_key(dev)                       # approves key `keyid`
+    initialize(dev)                               # one press, all keys gone
+    before = len(requests())
+    answer("timeout")
+    _, sw = raw(dev, 0x00, 0x48, keyid, 0xB2)     # AES key at the same id
+    assert refused(sw)
+    assert gated(before, 0x48)
+    assert (CC, keyid) not in key_ids(dev)
