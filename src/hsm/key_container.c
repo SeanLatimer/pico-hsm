@@ -21,6 +21,7 @@
 #include "object_authorization.h"
 #include "object_provider.h"
 #include "sc_hsm.h"
+#include "phy.h"
 
 #define HSM_KEY_MANIFEST_SLOT_0_PREFIX 0xd0u
 #define HSM_KEY_MANIFEST_SLOT_1_PREFIX 0xd1u
@@ -86,6 +87,32 @@ bool hsm_key_container_physical_fid(uint16_t fid) {
         return hsm_key_allocator_marker_valid() || hsm_key_file_magic(fid, txn_commit_magic);
     }
     return fid >= HSM_KEY_RECORD_FID_MIN && hsm_key_file_magic(fid, record_magic);
+}
+
+/* SDK files in the record range */
+#define HSM_DEVCERT_KEY_FID 0xE0C1u     /* rescue.c */
+#define HSM_LAST_ERROR_FID 0xE0C2u      /* debug.h, diagnostics builds */
+
+file_store_kind_t hsm_store_kind(uint16_t fid) {
+    uint8_t prefix = (uint8_t)(fid >> 8);
+    switch (prefix) {
+        case KEY_PREFIX:
+        case HSM_OBJECT_PREFIX:             /* a key kept in a container */
+        case EE_CERTIFICATE_PREFIX:
+        case CA_CERTIFICATE_PREFIX:
+        case DATA_PREFIX:
+        case PROT_DATA_PREFIX:
+            return FILE_STORE_OBJECT;
+        case HSM_KEY_MANIFEST_SLOT_0_PREFIX:
+        case HSM_KEY_MANIFEST_SLOT_1_PREFIX:
+            return FILE_STORE_PART;
+        default:
+            break;
+    }
+    if (fid >= HSM_KEY_RECORD_FID_MIN && fid != EF_META && fid != EF_PHY && fid != HSM_LAST_ERROR_FID && fid != HSM_DEVCERT_KEY_FID) {
+        return FILE_STORE_PART;     /* the records of container keys */
+    }
+    return FILE_STORE_FREE;
 }
 
 bool hsm_key_container_is_marker(const file_t *file) {
@@ -196,7 +223,7 @@ static int hsm_key_record_id_allocate(const file_object_authenticator_t *auth, u
             return r;
         }
         uint16_t fid = hsm_key_record_fid(*record_id);
-        if (fid != UINT16_MAX && !file_search(fid)) {
+        if (fid != UINT16_MAX && !FILE_STORE_FID_RESERVED(fid) && !file_search(fid)) {
             return PICOKEYS_OK;
         }
     }

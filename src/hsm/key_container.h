@@ -39,6 +39,8 @@ typedef struct hsm_key_container_write {
 
 bool hsm_key_container_is_marker(const file_t *file);
 bool hsm_key_container_physical_fid(uint16_t fid);
+/* How the file store charges fid against its slot cap. */
+file_store_kind_t hsm_store_kind(uint16_t fid);
 bool hsm_key_container_can_create(uint8_t key_id);
 bool hsm_key_container_can_resume(uint8_t key_id);
 bool hsm_key_container_fid_object(uint16_t fid, uint16_t *object_type);

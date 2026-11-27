@@ -88,6 +88,10 @@ int select_app(const_byte_array_t aid) {
     return -1;
 }
 
+bool file_store_take_full(void) {
+    return false;
+}
+
 void timeout_stop(void) {
 }
 

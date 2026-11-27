@@ -157,6 +157,7 @@ static void scan_files(void) {
 }
 
 void scan_all(void) {
+    file_store_set_classifier(hsm_store_kind);
     file_scan_flash();
     scan_files();
 }
