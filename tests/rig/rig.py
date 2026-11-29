@@ -216,10 +216,11 @@ class Rig:
         return bool(result and result[0])
 
     def wait_for_card(self, timeout=20, settle=2.0):
-        """Waits for the card, then `settle` seconds more: a command that
-        waits for a press in the first second or so after boot leaves the
-        card deselected once it ends (6D00 afterwards). Not yet explained;
-        possibly Windows probing the new reader."""
+        """Waits for the card, then `settle` seconds more: about half a second
+        after the reader appears, another program (most likely Windows'
+        smart card plug and play, identifying the card) selects another
+        applet on the shared card, and a session opened before that answers
+        6D00 afterwards. An exclusive connection doesn't see it."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self.card_present():
