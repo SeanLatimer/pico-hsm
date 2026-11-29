@@ -32,6 +32,8 @@ from press import press as fixture_command  # noqa: E402
 
 READER_NAME = "pico-hsm"
 UART0_DR = 0x40070000       # the UART stdio_init_all sets up, on GP0/GP1
+WATCHDOG_CTRL = 0x400d8000
+WATCHDOG_TRIGGER = 0x80000000
 TCL_PORT = 6666
 
 
@@ -129,10 +131,7 @@ class Rig:
     def flash(self, elf):
         """Writes, verifies and starts the firmware; no BOOTSEL needed."""
         path = os.path.abspath(elf).replace("\\", "/")
-        if self._tcl:
-            self._ocd(f"program {path} verify reset")
-        else:
-            self._ocd(f"program {path} verify reset exit")
+        self._ocd("init", f"program {path} verify", self._watchdog_reset(), "exit")
         try:
             self.wait_for_card(15)
         except RuntimeError:
@@ -142,9 +141,17 @@ class Rig:
             warnings.warn("the card did not come up after flashing; reset the board again")
             self.reset()
 
+    @staticmethod
+    def _watchdog_reset():
+        """A watchdog reset, not OpenOCD's `reset`: that one leaves the OTP
+        software locks as they were. After a reboot into BOOTSEL, the
+        bootrom has locked the firmware's OTP key page even against secure
+        code, and the firmware would then read its keys as all ones."""
+        return f"mww {WATCHDOG_CTRL:#x} {WATCHDOG_TRIGGER:#x}"
+
     def reset(self):
         """Restarts the firmware, from any state, BOOTSEL and hangs included."""
-        self._ocd("init", "reset run", "exit")
+        self._ocd("init", self._watchdog_reset(), "exit")
         self.wait_for_card()
 
     def read(self, addr, width=32):
@@ -208,10 +215,15 @@ class Rig:
         t.join(timeout)
         return bool(result and result[0])
 
-    def wait_for_card(self, timeout=20):
+    def wait_for_card(self, timeout=20, settle=2.0):
+        """Waits for the card, then `settle` seconds more: a command that
+        waits for a press in the first second or so after boot leaves the
+        card deselected once it ends (6D00 afterwards). Not yet explained;
+        possibly Windows probing the new reader."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self.card_present():
+                time.sleep(settle)
                 return
             time.sleep(0.3)
         raise RuntimeError("the board's card did not appear")
