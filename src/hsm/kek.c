@@ -177,6 +177,9 @@ int store_mkek(const uint8_t *mkek) {
     tmp_mkek[0] = 0x03; // Format indicator
     if (mkek == NULL) {
         mkek = random_bytes_get(MKEK_SIZE);
+        if (mkek == NULL) {
+            return PICOKEYS_EXEC_ERROR;
+        }
     }
     if (has_session_pin) {
         file_t *ef = file_search(EF_MKEK);
@@ -604,7 +607,13 @@ int dkek_encode_key(uint8_t id, void *key_ctx, int key_type, byte_buffer_t *out,
     //add 4 zeros
     encoded_len += 4;
 
-    memcpy(kb, random_bytes_get(8), 8);
+    const uint8_t *kb_random = random_bytes_get(8);
+    if (!kb_random) {
+        mbedtls_platform_zeroize(kb, sizeof(kb));
+        mbedtls_platform_zeroize(kenc, sizeof(kenc));
+        return PICOKEYS_EXEC_ERROR;
+    }
+    memcpy(kb, kb_random, 8);
     kb_len += 8; //8 random bytes
     uint16_t kb_len_pad = ((uint16_t) (kb_len / 16)) * 16;
     if (kb_len % 16 > 0) {

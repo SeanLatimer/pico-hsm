@@ -91,7 +91,11 @@ int cmd_general_authenticate(void) {
                 return SW_EXEC_ERROR();
             }
 
-            sm_derive_all_keys(CONST_BYTE_ARRAY(derived, olen));
+            r = sm_derive_all_keys(CONST_BYTE_ARRAY(derived, olen));
+            mbedtls_platform_zeroize(derived, sizeof(derived));
+            if (r != PICOKEYS_OK) {
+                return SW_EXEC_ERROR();
+            }
 
             uint8_t *t = (uint8_t *) calloc(1, pubkey_len + 16);
             memcpy(t, "\x7F\x49\x4F\x06\x0A", 5);

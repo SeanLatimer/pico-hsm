@@ -73,7 +73,11 @@ int cmd_key_gen(void) {
     }
     //at this moment, we do not use the template, as only CBC is supported by the driver (encrypt, decrypt and CMAC)
     uint8_t aes_key[64]; //maximum AES key size
-    memcpy(aes_key, random_bytes_get(key_size), key_size);
+    const uint8_t *random_key = random_bytes_get(key_size);
+    if (!random_key) {
+        return SW_EXEC_ERROR();
+    }
+    memcpy(aes_key, random_key, key_size);
     int aes_type = 0x0;
     if (key_size == 16) {
         aes_type = PICOKEYS_KEY_AES_128;

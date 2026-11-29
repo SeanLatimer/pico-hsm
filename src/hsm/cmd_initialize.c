@@ -165,7 +165,9 @@ int cmd_initialize(void) {
                 }
             }
             else {
-                int r = save_dkek_key(0, random_bytes_get(32));
+                /* NULL would make save_dkek_key reuse the stored DKEK */
+                const uint8_t *new_dkek = random_bytes_get(32);
+                int r = new_dkek ? save_dkek_key(0, new_dkek) : PICOKEYS_EXEC_ERROR;
                 if (r != PICOKEYS_OK) {
                     return SW_EXEC_ERROR();
                 }
