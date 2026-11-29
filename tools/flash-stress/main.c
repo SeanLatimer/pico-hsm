@@ -5,12 +5,13 @@
  * erases (first 0xN7, then 0xN3), and a page up to 512 times. The W25Q32JV
  * datasheet allows partial page programs but states no limit on how often
  * a page may be programmed between erases. This program checks it on the
- * actual chip, using the sectors the log would use: the first two of the
- * data partition (see find_region() for why not the last two).
+ * actual chip, on the lowest two adjacent blank sectors of the data
+ * partition: the sectors the log itself uses on a fresh device, or the next
+ * free pair on one already in use (the chip behaves the same anywhere).
  *
- * It refuses to run without a partition table, and refuses to touch the
- * sectors unless both are blank (all FF). It leaves them blank. Results go
- * to USB serial; open the port to start the test.
+ * It refuses to run without a partition table, and only touches sectors
+ * that are blank (all FF). It leaves them blank. Results go to USB serial;
+ * open the port to start the test.
  */
 #include <stdio.h>
 #include <string.h>
@@ -74,7 +75,17 @@ static const uint8_t *flash_ptr(uint32_t offset) {
     return (const uint8_t *)(XIP_NOCACHE_NOALLOC_BASE + offset);
 }
 
-/* ---- the counter region, found the way low_flash_init() finds it ---- */
+static bool sectors_blank(uint32_t offset, uint32_t count) {
+    const uint8_t *p = flash_ptr(offset);
+    for (uint32_t i = 0; i < count * SECTOR_SIZE; i++) {
+        if (p[i] != 0xFF) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* ---- the test region, in the data partition low_flash_init() uses ---- */
 
 static bool find_region(void) {
     static __attribute__((aligned(4))) uint32_t workarea[1024];
@@ -99,12 +110,21 @@ static bool find_region(void) {
        carries an "absolute" block of 0xEF at 0x10FFFF00 (the SDK's RP2350-E10
        workaround), which on a 4 MB chip wraps to the last page of flash, so
        each firmware update rewrites the last sector. The file system grows
-       down from the top, so the bottom is the last place it reaches. */
-    region_offset = start;
-    printf("data partition: 0x%06lx-0x%06lx; test region: 0x%06lx-0x%06lx\n",
-           (unsigned long)start, (unsigned long)end, (unsigned long)region_offset,
-           (unsigned long)(region_offset + SECTORS * SECTOR_SIZE));
-    return region_offset + SECTORS * SECTOR_SIZE < end;
+       down from the top, so the bottom is the last place it reaches. The
+       counter log's own sectors are there; on a device in use they hold
+       data, so the lowest blank pair above them is used instead. */
+    printf("data partition: 0x%06lx-0x%06lx\n", (unsigned long)start, (unsigned long)end);
+    for (uint32_t off = start; off + SECTORS * SECTOR_SIZE < end; off += SECTOR_SIZE) {
+        if (sectors_blank(off, SECTORS)) {
+            region_offset = off;
+            printf("test region: 0x%06lx-0x%06lx%s\n", (unsigned long)off,
+                   (unsigned long)(off + SECTORS * SECTOR_SIZE),
+                   off == start ? " (the counter log's sectors)" : "");
+            return true;
+        }
+    }
+    printf("FAIL: no two adjacent blank sectors in the data partition\n");
+    return false;
 }
 
 /* ---- checks ---- */
