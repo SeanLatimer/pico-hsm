@@ -79,6 +79,95 @@ static int test_sha(void) {
     return 0;
 }
 
+#ifdef MBEDTLS_SHA256_ALT
+/* Checks the RP2350 hardware SHA-256 shim (sha256_alt.c) where it can go
+   wrong: abandoned hashes, starting again without finishing, SHA-224 reuse,
+   clones and contexts never started. Returns one bit per failed check.
+   `skip_restart` leaves out check 2, which hangs on the old shim. */
+static uint8_t test_sha256_hw(bool skip_restart) {
+    static const uint8_t abc256[32] = {
+        0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,
+        0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad
+    };
+    static const uint8_t abc224[28] = {
+        0x23, 0x09, 0x7d, 0x22, 0x34, 0x05, 0xd8, 0x22, 0x86, 0x42, 0xa4, 0x77, 0xbd, 0xa2, 0x55, 0xb3,
+        0x2a, 0xad, 0xbc, 0xe4, 0xbd, 0xa0, 0xb3, 0xf7, 0xe3, 0x6c, 0x9d, 0xa7
+    };
+    static const uint8_t abc[3] = { 'a', 'b', 'c' };
+    uint8_t md[32];
+    uint8_t failed = 0;
+    mbedtls_sha256_context a, b;
+
+    /* 0: a plain hash */
+    if (mbedtls_sha256(abc, 3, md, 0) != 0 || memcmp(md, abc256, 32) != 0) {
+        failed |= 1u << 0;
+    }
+    /* 1: 20 hashes abandoned, then a plain one (each used to keep a DMA
+       channel; after about 16 starting failed) */
+    for (int i = 0; i < 20; i++) {
+        mbedtls_sha256_init(&a);
+        mbedtls_sha256_starts(&a, 0);
+        mbedtls_sha256_update(&a, abc, 3);
+        mbedtls_sha256_free(&a);
+    }
+    if (mbedtls_sha256(abc, 3, md, 0) != 0 || memcmp(md, abc256, 32) != 0) {
+        failed |= 1u << 1;
+    }
+    /* 2: starting again without finishing (used to wait forever) */
+    int r = 0;
+    if (!skip_restart) {
+        mbedtls_sha256_init(&a);
+        r = mbedtls_sha256_starts(&a, 0);
+        r |= mbedtls_sha256_update(&a, md, sizeof(md));
+        r |= mbedtls_sha256_starts(&a, 0);
+        r |= mbedtls_sha256_update(&a, abc, 3);
+        r |= mbedtls_sha256_finish(&a, md);
+        mbedtls_sha256_free(&a);
+        if (r != 0 || memcmp(md, abc256, 32) != 0) {
+            failed |= 1u << 2;
+        }
+    }
+    /* 3: SHA-224 twice on one context (finishing used to free it, and the
+       second round then went to the hardware) */
+    mbedtls_sha256_init(&a);
+    for (int i = 0; i < 2; i++) {
+        memset(md, 0, sizeof(md));
+        if (mbedtls_sha256_starts(&a, 1) != 0 || mbedtls_sha256_update(&a, abc, 3) != 0 ||
+            mbedtls_sha256_finish(&a, md) != 0 || memcmp(md, abc224, 28) != 0) {
+            failed |= 1u << 3;
+        }
+    }
+    mbedtls_sha256_free(&a);
+    /* 4: a clone of a started SHA-256 can't be used, and freeing it
+       leaves the original working */
+    mbedtls_sha256_init(&a);
+    mbedtls_sha256_init(&b);
+    r = mbedtls_sha256_starts(&a, 0);
+    r |= mbedtls_sha256_update(&a, abc, 2);
+    mbedtls_sha256_clone(&b, &a);
+    if (mbedtls_sha256_update(&b, abc, 1) == 0) {
+        failed |= 1u << 4;
+    }
+    mbedtls_sha256_free(&b);
+    r |= mbedtls_sha256_update(&a, abc + 2, 1);
+    r |= mbedtls_sha256_finish(&a, md);
+    mbedtls_sha256_free(&a);
+    if (r != 0 || memcmp(md, abc256, 32) != 0) {
+        failed |= 1u << 4;
+    }
+    /* 5: a context never started fails, and a plain hash still works */
+    mbedtls_sha256_init(&a);
+    if (mbedtls_sha256_update(&a, abc, 3) == 0 || mbedtls_sha256_finish(&a, md) == 0) {
+        failed |= 1u << 5;
+    }
+    mbedtls_sha256_free(&a);
+    if (mbedtls_sha256(abc, 3, md, 0) != 0 || memcmp(md, abc256, 32) != 0) {
+        failed |= 1u << 5;
+    }
+    return failed;
+}
+#endif
+
 static int test_aes(void) {
     static const uint16_t bits[] = { 128, 256 };
     uint8_t key[32], iv[16], tag[16];
@@ -340,6 +429,12 @@ int cmd_benchmark(void) {
         case 0x03:
             res_APDU_size = (uint16_t)bench_write_memory(res_APDU, 64);
             return SW_OK();
+#ifdef MBEDTLS_SHA256_ALT
+        case 0x04:      /* hardware SHA-256 checks: one byte, a bit per failure */
+            res_APDU[0] = test_sha256_hw(p2 & 1);
+            res_APDU_size = 1;
+            return SW_OK();
+#endif
         case 0x10:
             switch (p2) {
                 case BENCH_TEST_SHA: r = test_sha(); break;
