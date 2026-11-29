@@ -4,7 +4,7 @@
 #     mpremote connect COM4 cp tools/press-fixture/main.py :main.py
 #
 # Wiring:
-#   ESP32 GPIO 18 -> 402 ohm resistor -> the press input (test build: Pico 2 GP15)
+#   ESP32 GPIO 21 -> 402 ohm resistor -> the press input (test build: Pico 2 GP15)
 #   ESP32 GND     -> board GND
 #
 # The pin is open drain: a press pulls the line low, a release lets go. It
@@ -21,7 +21,7 @@ import sys
 import time
 from machine import Pin
 
-PRESS_PIN = 18          # not an ESP32 strapping pin
+PRESS_PIN = 21          # not an ESP32 strapping pin
 DEFAULT_PRESS_MS = 150
 MAX_PRESS_MS = 60000
 
