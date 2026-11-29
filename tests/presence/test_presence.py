@@ -1,19 +1,20 @@
 """
-Presence-gate tests for this fork. They need an emulator built with
+Presence-gate tests for this fork. They run on an emulator built with
 -DENABLE_EMULATION=1 -DHSM_PRESENCE_TEST_HOOK=1 and started with
 PICO_HSM_PRESENCE_CTRL and PICO_HSM_PRESENCE_LOG set (see
-tests/presence/run.sh). The hook answers each presence request with the
-word in the control file ("press", "timeout" or "cancel") and deletes it;
-no file means timeout.
+tests/presence/run.sh), or on the hardware rig (tests/rig/rig.py). Each
+presence request takes the last answer given ("press", "timeout" or
+"cancel") and uses it up; no answer means timeout.
 
-The hook replaces only the button. The HSM's gating decisions (which
+On the emulator the hook replaces only the button. The HSM's gating decisions (which
 commands ask, whether the request is forced, what happens on refusal) run
 unchanged. The core 0 button state machine and the rescue applet's own
-checks are not covered here.
+checks are not covered there. On the rig the real button state machine
+runs, pressed through the test press pin, and waits really time out; a
+"cancel" times out too, since the HSM's CCID interface has no cancel.
 """
 
 import importlib
-import os
 
 import pytest
 from picohsm import PicoHSM, KeyType
@@ -25,30 +26,23 @@ PIN = "648219"
 SO_PIN = "57621880"
 NEW_PIN = "123456"
 
-CTRL = os.environ.get("PICO_HSM_PRESENCE_CTRL")
-LOG = os.environ.get("PICO_HSM_PRESENCE_LOG")
-
-pytestmark = pytest.mark.skipif(not (CTRL and LOG), reason="needs the presence test hook")
+# the emulator hook or the rig's watcher (conftest.py), set by the dev fixture
+_presence = None
 
 OPT_RRC = 0x0001            # reset retry counter allowed (pypicohsm default)
 OPT_PRESENCE_OPT_OUT = 0x0100   # HSM_OPT_BOOTSEL_BUTTON: inverted in this fork
 
 
 def answer(word):
-    with open(CTRL, "w") as f:
-        f.write(word)
+    _presence.answer(word)
 
 
 def clear_answer():
-    if os.path.exists(CTRL):
-        os.remove(CTRL)
+    _presence.clear()
 
 
 def requests():
-    if not os.path.exists(LOG):
-        return []
-    with open(LOG) as f:
-        return [line.split() for line in f if line.strip()]
+    return _presence.requests()
 
 
 def raw(dev, cla, ins, p1=0, p2=0, data=b""):
@@ -130,6 +124,19 @@ def read_ef(dev, fid):
     return resp if sw == 0x9000 else None
 
 
+def read_whole(dev, fid):
+    """Reads a file to its end by offset, as OpenSC does: one READ BINARY
+    returns at most what fits the device's buffer (2028 bytes on the
+    board, more on the emulator)."""
+    data = b""
+    while True:
+        off = len(data)
+        resp, sw = raw(dev, 0x00, 0xB1, fid >> 8, fid & 0xFF, bytes([0x54, 0x02, off >> 8, off & 0xFF]))
+        if sw != 0x9000 or not resp:
+            return data
+        data += resp
+
+
 def write_in_pieces(dev, fid, data, piece=230):
     """Delete-free rewrite in pieces, as OpenSC does after DELETE_FILE:
     create the file empty, then write it at increasing offsets."""
@@ -151,9 +158,11 @@ def gated(before, ins):
 
 
 @pytest.fixture
-def dev():
+def dev(presence):
+    global _presence
+    _presence = presence
     clear_answer()
-    d = PicoHSM(PIN)
+    d = PicoHSM(PIN, slot=presence.slot)
     initialize(d)
     yield d
     clear_answer()
@@ -402,7 +411,7 @@ def test_certificate_import_costs_one_press(dev):
     clear_answer()
     assert write_in_pieces(dev, fid(CE, keyid), cert) == 0x9000
     assert len(requests()) - before == 1, requests()[before:]
-    assert bytes(dev.get_contents(EE_PREFIX, keyid)) == cert
+    assert read_whole(dev, fid(CE, keyid)) == cert
 
 
 def test_approval_does_not_cover_another_key(dev):

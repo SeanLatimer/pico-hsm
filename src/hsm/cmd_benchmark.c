@@ -53,6 +53,7 @@ typedef enum {
     BENCH_TEST_RSA2048 = 0x05,
     BENCH_TEST_RSA3072 = 0x06,
     BENCH_TEST_RSA4096 = 0x07,
+    BENCH_TEST_RSA2048_SPLIT = 0x08,
 } bench_test_t;
 
 #define BENCH_ITER 8
@@ -251,6 +252,78 @@ static int test_rsa(unsigned int bits) {
     return r;
 }
 
+/* Where the first private operation on a freshly loaded key spends its
+ * time: the Montgomery constants (RN, RP, RQ, which depend only on the
+ * key and could be stored with it) or the blinding values (random for
+ * each context, so they cannot). Per round, on one generated key:
+ *   cold: fresh context, nothing prepared
+ *   mont: fresh context given the constants of a warm one
+ *   warm: the same context's next operation (constants and blinding ready)
+ * cold - mont is what storing the constants would save; mont - warm is
+ * the blinding setup. */
+static int test_rsa_split(unsigned int bits) {
+    mbedtls_rsa_context key, warm, ctx;
+    static uint8_t blob[RSA_KEY_MAX_ENCODED];
+    uint16_t blob_len = 0;
+    size_t len = bits / 8;
+    int r;
+
+    mbedtls_rsa_init(&key);
+    mbedtls_rsa_init(&warm);
+    mbedtls_rsa_init(&ctx);
+    bench_t t = bench_begin();
+    r = mbedtls_rsa_gen_key(&key, random_fill_iterator, NULL, bits, 65537);
+    bench_end(BENCH_RSA_KEYGEN, bits, t);
+    if (r == 0 && rsa_key_encode(&key, blob, sizeof(blob), &blob_len) != PICOKEYS_OK) {
+        r = -1;
+    }
+    random_fill_buffer(BYTE_ARRAY(bench_buf, len));
+    bench_buf[0] = 0;
+
+    for (int i = 0; i < 4 && r == 0; i++) {
+        mbedtls_rsa_free(&warm);
+        mbedtls_rsa_init(&warm);
+        r = rsa_key_decode(&warm, blob, blob_len) == PICOKEYS_OK ? 0 : -1;
+        if (r == 0) {
+            t = bench_begin();
+            r = mbedtls_rsa_private(&warm, random_fill_iterator, NULL, bench_buf, bench_out);
+            bench_end(BENCH_RSA_PRIV_COLD, bits, t);
+        }
+        if (r == 0) {
+            t = bench_begin();
+            r = mbedtls_rsa_private(&warm, random_fill_iterator, NULL, bench_buf, bench_out);
+            bench_end(BENCH_RSA_PRIV_WARM, bits, t);
+        }
+        if (r == 0) {
+            mbedtls_rsa_free(&ctx);
+            mbedtls_rsa_init(&ctx);
+            r = rsa_key_decode(&ctx, blob, blob_len) == PICOKEYS_OK ? 0 : -1;
+        }
+        if (r == 0) {
+            r = mbedtls_mpi_copy(&ctx.MBEDTLS_PRIVATE(RN), &warm.MBEDTLS_PRIVATE(RN));
+        }
+        if (r == 0) {
+            r = mbedtls_mpi_copy(&ctx.MBEDTLS_PRIVATE(RP), &warm.MBEDTLS_PRIVATE(RP));
+        }
+        if (r == 0) {
+            r = mbedtls_mpi_copy(&ctx.MBEDTLS_PRIVATE(RQ), &warm.MBEDTLS_PRIVATE(RQ));
+        }
+        if (r == 0) {
+            t = bench_begin();
+            r = mbedtls_rsa_private(&ctx, random_fill_iterator, NULL, bench_buf, bench_out);
+            bench_end(BENCH_RSA_PRIV_MONT, bits, t);
+        }
+    }
+
+    mbedtls_rsa_free(&key);
+    mbedtls_rsa_free(&warm);
+    mbedtls_rsa_free(&ctx);
+    mbedtls_platform_zeroize(blob, sizeof(blob));
+    mbedtls_platform_zeroize(bench_buf, sizeof(bench_buf));
+    mbedtls_platform_zeroize(bench_out, sizeof(bench_out));
+    return r;
+}
+
 int cmd_benchmark(void) {
     uint8_t p1 = P1(apdu), p2 = P2(apdu);
     int r = 0;
@@ -276,6 +349,7 @@ int cmd_benchmark(void) {
                 case BENCH_TEST_RSA2048: r = test_rsa(2048); break;
                 case BENCH_TEST_RSA3072: r = test_rsa(3072); break;
                 case BENCH_TEST_RSA4096: r = test_rsa(4096); break;
+                case BENCH_TEST_RSA2048_SPLIT: r = test_rsa_split(2048); break;
                 default: return SW_INCORRECT_P1P2();
             }
             return r == 0 ? SW_OK() : SW_EXEC_ERROR();

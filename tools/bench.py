@@ -36,7 +36,8 @@ PROBE_NAMES = {
     9: "ecdsa_sign", 10: "ecdsa_verify", 11: "ecdh", 12: "aes_cbc_enc",
     13: "aes_cbc_dec", 14: "aes_gcm_enc", 15: "sha256", 16: "sha512",
     17: "rng_fill", 18: "rng_hw64", 19: "flash_erase", 20: "flash_program",
-    21: "flash_erase_program", 22: "apdu",
+    21: "flash_erase_program", 22: "apdu", 23: "rsa_priv_cold",
+    24: "rsa_priv_mont", 25: "rsa_priv_warm",
 }
 # mbedtls_ecp_group_id values used as the param of EC probes
 CURVES = {1: "secp192r1", 2: "secp224r1", 3: "secp256r1", 4: "secp384r1",
@@ -48,6 +49,8 @@ EC_PROBES = {7, 8, 9, 10, 11}
 TESTS = [(0x01, "sha"), (0x02, "aes"), (0x03, "rng"), (0x04, "ec"),
          (0x05, "rsa2048"), (0x06, "rsa3072")]
 TEST_RSA4096 = (0x07, "rsa4096")
+# where the first RSA-2048 private op's setup goes; run with --only rsasplit
+TEST_RSA_SPLIT = (0x08, "rsasplit")
 
 
 class Card:
@@ -137,10 +140,10 @@ def main():
         tests = TESTS + ([TEST_RSA4096] if args.rsa4096 else [])
         if args.only:
             wanted = {n.strip() for n in args.only.split(",") if n.strip()}
-            known = {name for _, name in TESTS + [TEST_RSA4096]}
+            known = {name for _, name in TESTS + [TEST_RSA4096, TEST_RSA_SPLIT]}
             if wanted - known:
                 sys.exit(f"unknown test(s): {', '.join(sorted(wanted - known))}")
-            tests = [(tid, name) for tid, name in TESTS + [TEST_RSA4096] if name in wanted]
+            tests = [(tid, name) for tid, name in TESTS + [TEST_RSA4096, TEST_RSA_SPLIT] if name in wanted]
         for tid, name in tests:
             print(f"running {name}...", file=sys.stderr)
             card.bench(0x10, tid)
