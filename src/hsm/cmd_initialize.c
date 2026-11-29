@@ -76,9 +76,17 @@ int cmd_initialize(void) {
                     uint8_t pin_data[34];
                     pin_data[0] = (uint8_t)tag_len;
                     pin_data[1] = 1; // Format
-                    pin_derive_verifier(CONST_BYTE_ARRAY(tag_data, tag_len), pin_data + 2);
-                    file_put_data(file_pin1, CONST_BYTE_ARRAY(pin_data, sizeof(pin_data)));
-                    pin_derive_session(CONST_BYTE_ARRAY(tag_data, tag_len), session_pin);
+                    int pr = pin_derive_verifier(CONST_BYTE_ARRAY(tag_data, tag_len), pin_data + 2);
+                    if (pr == PICOKEYS_OK) {
+                        pr = pin_derive_session(CONST_BYTE_ARRAY(tag_data, tag_len), session_pin);
+                    }
+                    if (pr == PICOKEYS_OK) {
+                        pr = file_put_data(file_pin1, CONST_BYTE_ARRAY(pin_data, sizeof(pin_data)));
+                    }
+                    mbedtls_platform_zeroize(pin_data, sizeof(pin_data));
+                    if (pr != PICOKEYS_OK) {
+                        return SW_EXEC_ERROR();
+                    }
                     has_session_pin = true;
                 }
             }
@@ -87,9 +95,17 @@ int cmd_initialize(void) {
                     uint8_t pin_data[34];
                     pin_data[0] = (uint8_t)tag_len;
                     pin_data[1] = 1; // Format
-                    pin_derive_verifier(CONST_BYTE_ARRAY(tag_data, tag_len), pin_data + 2);
-                    file_put_data(file_sopin, CONST_BYTE_ARRAY(pin_data, sizeof(pin_data)));
-                    pin_derive_session(CONST_BYTE_ARRAY(tag_data, tag_len), session_sopin);
+                    int pr = pin_derive_verifier(CONST_BYTE_ARRAY(tag_data, tag_len), pin_data + 2);
+                    if (pr == PICOKEYS_OK) {
+                        pr = pin_derive_session(CONST_BYTE_ARRAY(tag_data, tag_len), session_sopin);
+                    }
+                    if (pr == PICOKEYS_OK) {
+                        pr = file_put_data(file_sopin, CONST_BYTE_ARRAY(pin_data, sizeof(pin_data)));
+                    }
+                    mbedtls_platform_zeroize(pin_data, sizeof(pin_data));
+                    if (pr != PICOKEYS_OK) {
+                        return SW_EXEC_ERROR();
+                    }
                     has_session_sopin = true;
                 }
             }

@@ -181,12 +181,17 @@ int cmd_decrypt_asym(void) {
                 file_t *tf = file_search(EF_XKEK + n);
                 if (tf) {
                     if (file_get_size(tf) == kdom_uid.len && memcmp(file_get_data(tf), kdom_uid.data, kdom_uid.len) == 0) {
+                        /* the use is spent before the DKEK is stored */
+                        if (decrement_key_counter(ef) != PICOKEYS_OK) {
+                            mbedtls_platform_zeroize(res_APDU, 33);
+                            return SW_MEMORY_FAILURE();
+                        }
                         file_new(EF_DKEK + n);
                         if (store_dkek_key(n, res_APDU + 1) != PICOKEYS_OK) {
+                            mbedtls_platform_zeroize(res_APDU, 33);
                             return SW_EXEC_ERROR();
                         }
-                        mbedtls_platform_zeroize(res_APDU, 32);
-                        decrement_key_counter(ef);
+                        mbedtls_platform_zeroize(res_APDU, 33);
                         return SW_OK();
                     }
                 }
@@ -197,6 +202,9 @@ int cmd_decrypt_asym(void) {
     else {
         return SW_WRONG_P1P2();
     }
-    decrement_key_counter(ef);
+    if (decrement_key_counter(ef) != PICOKEYS_OK) {
+        mbedtls_platform_zeroize(res_APDU, res_APDU_size);
+        return SW_MEMORY_FAILURE();
+    }
     return SW_OK();
 }

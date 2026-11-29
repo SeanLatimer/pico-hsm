@@ -100,6 +100,9 @@ int cmd_derive_asym(void) {
     else {
         return SW_WRONG_DATA();
     }
-    decrement_key_counter(fkey);
+    if (decrement_key_counter(fkey) != PICOKEYS_OK) {
+        mbedtls_platform_zeroize(res_APDU, res_APDU_size);
+        return SW_MEMORY_FAILURE();
+    }
     return SW_OK();
 }

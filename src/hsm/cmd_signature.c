@@ -324,6 +324,9 @@ int cmd_signature(void) {
     else {
         return SW_INCORRECT_P1P2();
     }
-    decrement_key_counter(fkey);
+    if (decrement_key_counter(fkey) != PICOKEYS_OK) {
+        mbedtls_platform_zeroize(res_APDU, res_APDU_size);
+        return SW_MEMORY_FAILURE();
+    }
     return SW_OK();
 }

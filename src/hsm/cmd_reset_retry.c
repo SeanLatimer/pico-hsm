@@ -70,18 +70,32 @@ int cmd_reset_retry(void) {
             return SW_EXEC_ERROR();
         }
         hsm_object_authorization_session_invalidate();
-        pin_derive_session(CONST_BYTE_ARRAY(apdu.data + (apdu.nc - newpin_len), newpin_len), session_pin);
-        has_session_pin = true;
-        r = store_mkek(mkek);
-        release_mkek(mkek);
-        if (r != PICOKEYS_OK) {
-            return SW_EXEC_ERROR();
-        }
+        /* both values from the new PIN before anything is written */
+        const_byte_array_t new_pin = CONST_BYTE_ARRAY(apdu.data + (apdu.nc - newpin_len), newpin_len);
         uint8_t dhash[34];
         dhash[0] = newpin_len;
         dhash[1] = 1; // Format
-        pin_derive_verifier(CONST_BYTE_ARRAY(apdu.data + (apdu.nc - newpin_len), newpin_len), dhash + 2);
-        file_put_data(file_pin1, CONST_BYTE_ARRAY(dhash, sizeof(dhash)));
+        r = pin_derive_verifier(new_pin, dhash + 2);
+        if (r == PICOKEYS_OK) {
+            r = pin_derive_session(new_pin, session_pin);
+        }
+        has_session_pin = r == PICOKEYS_OK;
+        if (r != PICOKEYS_OK) {
+            release_mkek(mkek);
+            mbedtls_platform_zeroize(dhash, sizeof(dhash));
+            return SW_EXEC_ERROR();
+        }
+        r = store_mkek(mkek);
+        release_mkek(mkek);
+        if (r != PICOKEYS_OK) {
+            mbedtls_platform_zeroize(dhash, sizeof(dhash));
+            return SW_EXEC_ERROR();
+        }
+        r = file_put_data(file_pin1, CONST_BYTE_ARRAY(dhash, sizeof(dhash)));
+        mbedtls_platform_zeroize(dhash, sizeof(dhash));
+        if (r != PICOKEYS_OK) {
+            return SW_MEMORY_FAILURE();
+        }
         flash_commit();
         return SW_OK();
     }

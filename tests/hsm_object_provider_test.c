@@ -42,8 +42,9 @@ static uint8_t test_mkek[MKEK_SIZE];
 static uint8_t test_kbase[FILE_OBJECT_CRYPTO_ROOT_KEY_SIZE];
 static bool test_mkek_available = true;
 
-void derive_kbase(uint8_t kbase[FILE_OBJECT_CRYPTO_ROOT_KEY_SIZE]) {
+int derive_kbase(uint8_t kbase[FILE_OBJECT_CRYPTO_ROOT_KEY_SIZE]) {
     memcpy(kbase, test_kbase, sizeof(test_kbase));
+    return PICOKEYS_OK;
 }
 
 int load_mkek(uint8_t *mkek) {

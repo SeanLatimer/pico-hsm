@@ -151,7 +151,10 @@ extern file_t *hsm_key_search(uint8_t key_id);
 extern file_t *hsm_key_open_or_create(uint8_t key_id);
 extern uint16_t hsm_key_logical_fid(const file_t *file);
 extern uint32_t get_key_counter(file_t *fkey);
-extern uint32_t decrement_key_counter(file_t *fkey);
+/* Spends one use of a key with a usage counter (tag 0x90 in its metadata).
+   PICOKEYS_OK when spent or when the key has no counter; anything else
+   means the result of the operation must not be given out. */
+extern int decrement_key_counter(file_t *fkey);
 extern int cmd_select(void);
 extern int cmd_list_keys(void);
 extern int cmd_read_binary(void);

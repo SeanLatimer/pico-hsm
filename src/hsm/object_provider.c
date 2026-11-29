@@ -39,8 +39,7 @@ static int hsm_object_root_load(void *ctx, uint8_t root[FILE_OBJECT_CRYPTO_ROOT_
 
 static int hsm_object_public_root_load(void *ctx, uint8_t root[FILE_OBJECT_CRYPTO_ROOT_KEY_SIZE]) {
     (void)ctx;
-    derive_kbase(root);
-    return PICOKEYS_OK;
+    return derive_kbase(root);
 }
 
 static bool hsm_object_identity_valid(void *ctx, const file_object_record_identity_t *identity) {

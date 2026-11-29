@@ -173,33 +173,43 @@ int store_mkek(const uint8_t *mkek) {
     if (has_session_pin == false && has_session_sopin == false) {
         return PICOKEYS_NO_LOGIN;
     }
-    uint8_t tmp_mkek[MKEK_FILE_SIZE];
-    tmp_mkek[0] = 0x03; // Format indicator
+    file_t *ef_pin = NULL, *ef_so = NULL;
+    if (has_session_pin && !(ef_pin = file_search(EF_MKEK))) {
+        return PICOKEYS_ERR_FILE_NOT_FOUND;
+    }
+    if (has_session_sopin && !(ef_so = file_search(EF_MKEK_SO))) {
+        return PICOKEYS_ERR_FILE_NOT_FOUND;
+    }
     if (mkek == NULL) {
         mkek = random_bytes_get(MKEK_SIZE);
         if (mkek == NULL) {
             return PICOKEYS_EXEC_ERROR;
         }
     }
-    if (has_session_pin) {
-        file_t *ef = file_search(EF_MKEK);
-        if (!ef) {
-            return PICOKEYS_ERR_FILE_NOT_FOUND;
-        }
-        encrypt_with_aad(session_pin, CONST_BYTE_ARRAY(mkek, MKEK_SIZE), 2, tmp_mkek + 1);
-        file_put_data(ef, CONST_BYTE_ARRAY(tmp_mkek, sizeof(tmp_mkek)));
+    /* Both copies are encrypted before either is written: an encryption
+       that failed would otherwise store whatever was in the buffer as the
+       MKEK, and every key would be lost. */
+    uint8_t pin_mkek[MKEK_FILE_SIZE], so_mkek[MKEK_FILE_SIZE];
+    pin_mkek[0] = so_mkek[0] = 0x03; // Format indicator
+    int r = PICOKEYS_OK;
+    if (ef_pin) {
+        r = encrypt_with_aad(session_pin, CONST_BYTE_ARRAY(mkek, MKEK_SIZE), 2, pin_mkek + 1);
     }
-    if (has_session_sopin) {
-        file_t *ef = file_search(EF_MKEK_SO);
-        if (!ef) {
-            return PICOKEYS_ERR_FILE_NOT_FOUND;
-        }
-        encrypt_with_aad(session_sopin, CONST_BYTE_ARRAY(mkek, MKEK_SIZE), 2, tmp_mkek + 1);
-        file_put_data(ef, CONST_BYTE_ARRAY(tmp_mkek, sizeof(tmp_mkek)));
+    if (r == PICOKEYS_OK && ef_so) {
+        r = encrypt_with_aad(session_sopin, CONST_BYTE_ARRAY(mkek, MKEK_SIZE), 2, so_mkek + 1);
+    }
+    if (r == PICOKEYS_OK && ef_pin) {
+        r = file_put_data(ef_pin, CONST_BYTE_ARRAY(pin_mkek, sizeof(pin_mkek)));
+    }
+    if (r == PICOKEYS_OK && ef_so) {
+        r = file_put_data(ef_so, CONST_BYTE_ARRAY(so_mkek, sizeof(so_mkek)));
+    }
+    mbedtls_platform_zeroize(pin_mkek, sizeof(pin_mkek));
+    mbedtls_platform_zeroize(so_mkek, sizeof(so_mkek));
+    if (r != PICOKEYS_OK) {
+        return r;
     }
     flash_commit();
-    mbedtls_platform_zeroize(tmp_mkek, sizeof(tmp_mkek));
-
     return PICOKEYS_OK;
 }
 

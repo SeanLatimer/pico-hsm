@@ -674,8 +674,9 @@ int cmd_cipher_sym(void) {
         mbedtls_platform_zeroize(kdata, sizeof(kdata));
         return SW_WRONG_P1P2();
     }
-    if (!using_hd && ef) {
-        decrement_key_counter(ef);
+    if (!using_hd && ef && decrement_key_counter(ef) != PICOKEYS_OK) {
+        mbedtls_platform_zeroize(res_APDU, res_APDU_size);
+        return SW_MEMORY_FAILURE();
     }
     return SW_OK();
 }

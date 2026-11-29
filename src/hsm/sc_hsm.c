@@ -774,7 +774,10 @@ uint16_t check_pin(const file_t *pin, const_byte_array_t data) {
         double_hash_pin(data, dhash);
     }
     else if (sizeof(dhash) == file_get_size(pin) - 2) {
-        pin_derive_verifier(data, dhash);
+        /* before the attempt is counted: a failure here isn't a wrong PIN */
+        if (pin_derive_verifier(data, dhash) != PICOKEYS_OK) {
+            return SW_EXEC_ERROR();
+        }
     }
     else {
         return SW_WRONG_DATA();
@@ -840,10 +843,15 @@ uint16_t check_pin(const file_t *pin, const_byte_array_t data) {
             return SW_MEMORY_FAILURE();
         }
         if (pin == file_pin1) {
-            pin_derive_session(data, session_pin);
+            r = pin_derive_session(data, session_pin);
         }
         else if (pin == file_sopin) {
-            pin_derive_session(data, session_sopin);
+            r = pin_derive_session(data, session_sopin);
+        }
+        if (r != PICOKEYS_OK) {
+            mbedtls_platform_zeroize(mkek, sizeof(mkek));
+            has_session_pin = has_session_sopin = false;
+            return SW_EXEC_ERROR();
         }
         r = store_mkek(mkek); //stores the MKEK with new format
         mbedtls_platform_zeroize(mkek, sizeof(mkek));
@@ -854,23 +862,30 @@ uint16_t check_pin(const file_t *pin, const_byte_array_t data) {
         uint8_t pin_data[34];
         pin_data[0] = (uint8_t)data.len;
         pin_data[1] = 1; // new format indicator
-        pin_derive_verifier(data, pin_data + 2);
+        r = pin_derive_verifier(data, pin_data + 2);
+        if (r != PICOKEYS_OK) {
+            return SW_EXEC_ERROR();
+        }
         r = file_put_data((file_t *) pin, CONST_BYTE_ARRAY(pin_data, sizeof(pin_data)));
         if (r != PICOKEYS_OK) {
             return SW_MEMORY_FAILURE();
         }
         flash_commit();
     }
-    if (pka_enabled() == false) {
-        isUserAuthenticated = true;
-    }
     if (pin == file_pin1) {
-        pin_derive_session(data, session_pin);
+        if (pin_derive_session(data, session_pin) != PICOKEYS_OK) {
+            return SW_EXEC_ERROR();
+        }
         has_session_pin = true;
     }
     else if (pin == file_sopin) {
-        pin_derive_session(data, session_sopin);
+        if (pin_derive_session(data, session_sopin) != PICOKEYS_OK) {
+            return SW_EXEC_ERROR();
+        }
         has_session_sopin = true;
+    }
+    if (pka_enabled() == false) {
+        isUserAuthenticated = true;
     }
     hsm_update_user_auth();
     if (pending_save_dkek != 0xff) {
@@ -966,9 +981,9 @@ bool key_has_purpose(file_t *ef, uint8_t purpose) {
     return true;
 }
 
-uint32_t decrement_key_counter(file_t *fkey) {
+int decrement_key_counter(file_t *fkey) {
     if (!fkey) {
-        return 0xffffff;
+        return PICOKEYS_ERR_NULL_PARAM;
     }
     uint16_t logical_fid = hsm_key_logical_fid(fkey);
     byte_array_t metadata = hsm_key_metadata_find(fkey);
@@ -976,6 +991,9 @@ uint32_t decrement_key_counter(file_t *fkey) {
         uint8_t *p = NULL;
         tlv_item_t item;
         uint8_t *cmeta = (uint8_t *)calloc(1, metadata.len);
+        if (!cmeta) {
+            return PICOKEYS_ERR_NO_MEMORY;
+        }
         /* We cannot modify meta_data, as it comes from flash memory. It must be cpied to an aux buffer */
         memcpy(cmeta, metadata.data, metadata.len);
         tlv_ctx_t ctxi;
@@ -989,15 +1007,15 @@ uint32_t decrement_key_counter(file_t *fkey) {
                 int r = hsm_key_container_is_marker(marker) ? hsm_key_container_store_object((uint8_t)logical_fid, HSM_KEY_OBJECT_METADATA, CONST_BYTE_ARRAY(cmeta, metadata.len)) : meta_add(logical_fid, CONST_BYTE_ARRAY(cmeta, metadata.len));
                 free(cmeta);
                 if (r != 0) {
-                    return 0xffffffff;
+                    return PICOKEYS_EXEC_ERROR;
                 }
                 flash_commit();
-                return val;
+                return PICOKEYS_OK;
             }
         }
         free(cmeta);
     }
-    return 0xffffffff;
+    return PICOKEYS_OK;     /* no counter */
 }
 
 // Resolves logical key identifiers across legacy and v1 physical records.
