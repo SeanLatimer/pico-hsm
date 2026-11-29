@@ -168,6 +168,122 @@ static uint8_t test_sha256_hw(bool skip_restart) {
 }
 #endif
 
+#ifdef PICO_RP2350
+#include "hardware/structs/trng.h"
+#include "hardware/sync.h"
+
+/* TRNG measurements, for choosing the health-test settings: the hardware
+   checks (von Neumann with its 32-same-bits test, CRNGT, autocorrelation)
+   that pico_rand turns off, per chain length and sample spacing. Each block
+   is taken under pico_rand's spinlock and sets the TRNG up itself, since
+   pico_rand reprograms it on every refill (and so also undoes ours). */
+
+static const uint32_t trng_sample_cnts[] = { 0, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 4096, 0xffff };
+
+#define TRNG_ERRS (TRNG_RNG_ISR_VN_ERR_BITS | TRNG_RNG_ISR_CRNGT_ERR_BITS | TRNG_RNG_ISR_AUTOCORR_ERR_BITS)
+
+typedef struct {
+    uint32_t blocks, timeouts, vn, crngt, autocorr, resets;
+    uint32_t total_us, max_us;
+} trng_stats_t;
+
+/* One 192-bit block with the given setup. Returns the RNG_ISR bits seen
+   (EHR_VALID set on success), and the block in `out` when valid. */
+static uint32_t trng_block(uint32_t chain, uint32_t cnt, uint32_t debug, uint32_t out[6], uint32_t *took_us) {
+    spin_lock_t *lock = spin_lock_instance(PICO_SPINLOCK_ID_RAND);
+    uint32_t save = spin_lock_blocking(lock);
+    trng_hw->rnd_source_enable = 0;
+    trng_hw->trng_config = chain;
+    trng_hw->sample_cnt1 = cnt;
+    trng_hw->trng_debug_control = debug;
+    trng_hw->rng_icr = -1u;
+    trng_hw->rst_bits_counter = 1;
+    trng_hw->rnd_source_enable = 1;
+    uint64_t t0 = time_us_64(), deadline = t0 + 50000;
+    uint32_t seen = 0;
+    while (true) {
+        uint32_t isr = trng_hw->rng_isr;
+        seen |= isr;
+        if (isr & TRNG_ERRS) {
+            trng_hw->rng_icr = isr & TRNG_ERRS;
+        }
+        if (isr & (TRNG_RNG_ISR_EHR_VALID_BITS | TRNG_RNG_ISR_AUTOCORR_ERR_BITS)) {
+            break;      /* the TRNG stops after an autocorrelation failure */
+        }
+        if (time_us_64() > deadline) {
+            break;
+        }
+    }
+    *took_us = (uint32_t)(time_us_64() - t0);
+    if (seen & TRNG_RNG_ISR_EHR_VALID_BITS) {
+        for (int i = 0; i < 6; i++) {
+            out[i] = trng_hw->ehr_data[i];
+        }
+    }
+    trng_hw->rng_icr = -1u;
+    if (seen & TRNG_RNG_ISR_AUTOCORR_ERR_BITS) {
+        trng_hw->trng_sw_reset = 1;
+    }
+    trng_hw->trng_debug_control = -1u;      /* as pico_rand leaves it */
+    spin_unlock(lock, save);
+    return seen;
+}
+
+static uint16_t trng_health(uint8_t p2, uint8_t *out) {
+    uint32_t chain = p2 & 3, idx = p2 >> 2;
+    if (idx >= count_of(trng_sample_cnts)) {
+        return 0;
+    }
+    trng_stats_t s = { 0 };
+    uint32_t block[6];
+    int n = trng_sample_cnts[idx] <= 256 ? 2000 : 200;     /* wide spacings are slow */
+    for (int i = 0; i < n; i++) {
+        uint32_t took;
+        uint32_t seen = trng_block(chain, trng_sample_cnts[idx], 0, block, &took);
+        s.blocks++;
+        s.total_us += took;
+        if (took > s.max_us) {
+            s.max_us = took;
+        }
+        s.vn += !!(seen & TRNG_RNG_ISR_VN_ERR_BITS);
+        s.crngt += !!(seen & TRNG_RNG_ISR_CRNGT_ERR_BITS);
+        s.autocorr += !!(seen & TRNG_RNG_ISR_AUTOCORR_ERR_BITS);
+        s.resets += !!(seen & TRNG_RNG_ISR_AUTOCORR_ERR_BITS);
+        s.timeouts += !(seen & (TRNG_RNG_ISR_EHR_VALID_BITS | TRNG_RNG_ISR_AUTOCORR_ERR_BITS));
+    }
+    mbedtls_platform_zeroize(block, sizeof(block));
+    uint32_t v[] = { trng_sample_cnts[idx], chain, s.blocks, s.timeouts, s.vn, s.crngt, s.autocorr, s.total_us, s.max_us };
+    for (size_t i = 0; i < count_of(v); i++) {
+        put_uint32_be(v[i], out + 4 * i);
+    }
+    return (uint16_t)(4 * count_of(v));
+}
+
+/* Blocks with every check bypassed (what pico_rand reads today), or with
+   the checks on (`debug` 0); blocks that fail a check are left out. */
+static uint16_t trng_dump(uint8_t p2, uint32_t debug, uint8_t *out, uint16_t max) {
+    uint32_t chain = p2 & 3, idx = p2 >> 2;
+    if (idx >= count_of(trng_sample_cnts)) {
+        return 0;
+    }
+    uint16_t n = 0;
+    uint32_t block[6], took;
+    while (n + 24 <= max) {
+        uint32_t seen = trng_block(chain, trng_sample_cnts[idx], debug, block, &took);
+        if (!(seen & TRNG_RNG_ISR_EHR_VALID_BITS)) {
+            break;
+        }
+        if (seen & TRNG_ERRS) {
+            continue;
+        }
+        memcpy(out + n, block, 24);
+        n += 24;
+    }
+    mbedtls_platform_zeroize(block, sizeof(block));
+    return n;
+}
+#endif
+
 static int test_aes(void) {
     static const uint16_t bits[] = { 128, 256 };
     uint8_t key[32], iv[16], tag[16];
@@ -434,6 +550,17 @@ int cmd_benchmark(void) {
             res_APDU[0] = test_sha256_hw(p2 & 1);
             res_APDU_size = 1;
             return SW_OK();
+#endif
+#ifdef PICO_RP2350
+        case 0x05:      /* TRNG health checks on: P2 = sample-spacing index << 2 | chain */
+            res_APDU_size = trng_health(p2, res_APDU);
+            return res_APDU_size ? SW_OK() : SW_INCORRECT_P1P2();
+        case 0x06:      /* raw TRNG blocks, checks off; same P2 */
+            res_APDU_size = trng_dump(p2, -1u, res_APDU, 1920);
+            return res_APDU_size ? SW_OK() : SW_INCORRECT_P1P2();
+        case 0x07:      /* TRNG blocks with the checks on; same P2 */
+            res_APDU_size = trng_dump(p2, 0, res_APDU, 1920);
+            return res_APDU_size ? SW_OK() : SW_INCORRECT_P1P2();
 #endif
         case 0x10:
             switch (p2) {
